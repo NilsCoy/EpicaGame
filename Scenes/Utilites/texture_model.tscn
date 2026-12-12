@@ -96,11 +96,13 @@ func _on_area_3d_body_entered(body: Node3D) -> void:
 func _on_start_timer_timeout() -> void:
 	#$Area3D.monitoring = true
 	$Area3D/CollisionShape3D.disabled = false
+	$Trail3D.emitting = true
 	end_timer.start()
 
 func _on_end_timer_timeout() -> void:
 	#$Area3D.monitoring = false
 	$Area3D/CollisionShape3D.disabled = true
+	$Trail3D.emitting = false
 
 func attack() -> void:
 	attacked = []
@@ -125,6 +127,10 @@ func clear_cubes() -> void:
 			cube.queue_free()
 "
 
+[sub_resource type="Curve" id="Curve_057xd"]
+_data = [Vector2(0, 0.5), 0.0, 0.0, 0, 0, Vector2(1, 0), 0.0, 0.0, 0, 0]
+point_count = 2
+
 [node name="TextureModel" type="Node3D" unique_id=1094807894]
 script = SubResource("GDScript_eft0f")
 collision_size = Vector3(0.5, 0.5, 0.5)
@@ -148,6 +154,14 @@ one_shot = true
 
 [node name="Cubes" type="Node3D" parent="." unique_id=1043870760]
 script = SubResource("GDScript_wc5v8")
+
+[node name="Trail3D" type="Trail3D" parent="." unique_id=1617047329]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.5, 0.5, 0)
+custom_aabb = AABB(-1, -1, -1, 2, 2, 2)
+emitting = false
+width = 1.5
+width_curve = SubResource("Curve_057xd")
+color = Color(1, 1, 1, 0.1254902)
 
 [connection signal="body_entered" from="Area3D" to="." method="_on_area_3d_body_entered"]
 [connection signal="timeout" from="Area3D/StartTimer" to="." method="_on_start_timer_timeout"]

@@ -73,6 +73,7 @@ func _send_command_to_server(from: int, command: Array) -> void:
 					"summon": _command_summon(player, command)
 					"time": _command_time(player, command)
 					"setblock": _command_setblock(player, command)
+					"we": _command_we(player, command)
 					_:
 						#send_message(player.player_id, 'Неправильная команда!')
 						#send_message(player.player_id, 'Список команд: /help')
@@ -91,6 +92,7 @@ func _command_help(from: Node, command: Array) -> void:
 	rpc_id(from.player_id, '_message', '/summon -> Призвать сущность')
 	rpc_id(from.player_id, '_message', '/time -> Изменить время')
 	rpc_id(from.player_id, '_message', '/setblock -> поставить блок')
+	rpc_id(from.player_id, '_message', '/we expand <n> <direction> -> расширить выделение')
 
 func _command_broadcast(from: Node, command: Array) -> void:
 	if command.size() >= 2:
@@ -283,3 +285,68 @@ func _command_setblock(from: Node, command: Array) -> void:
 		rpc_id(from.player_id, '_message', 'Блок {id} был установлен на {x}, {y}, {z}'.format({'id':command[1],'x':command[3],'y':command[4],'z':command[5]}))
 	else:
 		rpc_id(from.player_id, '_message', 'Используй: /setblock <block_id> <x> <y> <z>')
+
+## Направления, которые понимает /we expand.
+const WE_DIRECTIONS: Array[String] = [
+	"up", "down", "right", "left", "forward", "front", "backward", "back",
+	"north", "south", "east", "west"
+]
+
+## /we expand <кол-во> [направление] — расширить выделение.
+## Если направление не указано, клиент берёт направление взгляда камеры.
+func _command_we(from: Node, command: Array) -> void:
+	if command.size() < 2:
+		_we_usage(from)
+		return
+
+	var action: String = str(command[1]).to_lower()
+	match action:
+		"expand", "shrink":
+			var amount: int = 1
+			var direction: String = ""
+			var valid: bool = true
+			for i: int in range(2, command.size()):
+				var arg: String = str(command[i]).strip_edges().to_lower()
+				if arg.is_valid_int():
+					amount = int(arg)
+				elif arg in WE_DIRECTIONS:
+					direction = arg
+				else:
+					valid = false
+			if not valid or amount == 0:
+				_we_usage(from)
+				return
+			rpc_id(from.player_id, "_we_apply", action, amount, direction)
+		"clear":
+			rpc_id(from.player_id, "_we_apply", "clear", 0, "")
+		"info":
+			rpc_id(from.player_id, "_we_apply", "info", 0, "")
+		_:
+			_we_usage(from)
+
+## Подсказка по команде /we.
+func _we_usage(from: Node) -> void:
+	rpc_id(from.player_id, '_message', 'Используй: /we expand <кол-во> [направление]')
+	rpc_id(from.player_id, '_message', 'Направления: up, down, right, left, forward, backward')
+	rpc_id(from.player_id, '_message', 'Без направления — по направлению взгляда камеры')
+	rpc_id(from.player_id, '_message', 'Ещё: /we shrink <кол-во> [направление], /we clear, /we info')
+
+## Выполняется на клиенте: меняет локальное выделение (направление камеры доступно только там).
+@rpc("authority", "reliable")
+func _we_apply(action: String, amount: int, direction: String) -> void:
+	match action:
+		"expand":
+			if not WorldEdit.expand_selection(amount, direction):
+				_message('Не удалось расширить выделение (оно не задано или направление нулевое)')
+			else:
+				_message(WorldEdit.get_selection_summary())
+		"shrink":
+			if not WorldEdit.expand_selection(-absi(amount), direction):
+				_message('Не удалось уменьшить выделение (оно не задано или направление нулевое)')
+			else:
+				_message(WorldEdit.get_selection_summary())
+		"clear":
+			WorldEdit.clear_selection()
+			_message('Выделение снято')
+		"info":
+			_message(WorldEdit.get_selection_summary())
