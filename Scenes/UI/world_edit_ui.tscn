@@ -13,6 +13,7 @@
 [ext_resource type="Script" uid="uid://di8nax07lwtdd" path="res://Scripts/Other/gradient_tool.gd" id="11_gradient"]
 [ext_resource type="Script" uid="uid://rl68ayv0ujgu" path="res://Scripts/Other/brush_tool.gd" id="12_brush"]
 [ext_resource type="Script" uid="uid://dpfolc65sjhp8" path="res://Scripts/Other/terrain_tool.gd" id="13_terrain"]
+[ext_resource type="Script" uid="uid://bgbplur708qst" path="res://Scripts/Other/stamp_tool.gd" id="14_stamp"]
 
 [sub_resource type="ButtonGroup" id="ButtonGroup_jjus3"]
 allow_unpress = true
@@ -858,6 +859,109 @@ value = "true"
 layout_mode = 2
 theme_override_font_sizes/font_size = 20
 text = "ЛКМ — шумовой ландшафт в кубе вверх от точки. Активный блок + шумовая палитра"
+horizontal_alignment = 1
+autowrap_mode = 2
+
+[node name="Stamp" type="PanelContainer" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer" unique_id=628171983]
+layout_mode = 2
+script = ExtResource("14_stamp")
+tool_type = "stamp"
+
+[node name="DropdownContent" type="VBoxContainer" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Stamp" unique_id=1855667779 node_paths=PackedStringArray("switch_button")]
+layout_mode = 2
+script = ExtResource("3_33kp7")
+switch_button = NodePath("HeadButton")
+
+[node name="HeadButton" type="CheckButton" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Stamp/DropdownContent" unique_id=2111239611]
+layout_mode = 2
+focus_mode = 0
+theme_override_font_sizes/font_size = 32
+button_group = SubResource("ButtonGroup_jjus3")
+text = "Штамп схем"
+
+[node name="Radius" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Stamp/DropdownContent" unique_id=255494982 instance=ExtResource("2_jjus3")]
+layout_mode = 2
+text = "Радиус"
+input_type = "int"
+value = "12"
+
+[node name="Spacing" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Stamp/DropdownContent" unique_id=1562252621 instance=ExtResource("2_jjus3")]
+layout_mode = 2
+text = "Мин. расстояние"
+input_type = "int"
+value = "6"
+
+[node name="Density" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Stamp/DropdownContent" unique_id=1507550635 instance=ExtResource("2_jjus3")]
+layout_mode = 2
+text = "Плотность, %"
+input_type = "int"
+value = "100"
+
+[node name="RandomYaw" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Stamp/DropdownContent" unique_id=976931998 instance=ExtResource("2_jjus3")]
+layout_mode = 2
+text = "Случайный поворот"
+input_type = "bool"
+value = "true"
+
+[node name="RandomFlip" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Stamp/DropdownContent" unique_id=2077691529 instance=ExtResource("2_jjus3")]
+layout_mode = 2
+text = "Случайное отражение"
+input_type = "bool"
+value = "false"
+
+[node name="RandomOffset" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Stamp/DropdownContent" unique_id=730481694 instance=ExtResource("2_jjus3")]
+layout_mode = 2
+text = "Случайное смещение"
+input_type = "bool"
+value = "true"
+
+[node name="SnapToGround" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Stamp/DropdownContent" unique_id=1791310735 instance=ExtResource("2_jjus3")]
+layout_mode = 2
+text = "Ставить на землю"
+input_type = "bool"
+value = "true"
+
+[node name="KeepExisting" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Stamp/DropdownContent" unique_id=1426695889 instance=ExtResource("2_jjus3")]
+layout_mode = 2
+text = "Не заменять блоки"
+input_type = "bool"
+value = "true"
+
+[node name="BrowserButton" type="Button" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Stamp/DropdownContent" unique_id=401303327]
+layout_mode = 2
+text = "Браузер схем"
+
+[node name="SelectedLabel" type="Label" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Stamp/DropdownContent" unique_id=2119067676]
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+text = "Выбрано схем: 0"
+horizontal_alignment = 1
+
+[node name="ConfirmButton" type="Button" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Stamp/DropdownContent"]
+layout_mode = 2
+text = "Расставить схемы"
+
+[node name="ClearPointsButton" type="Button" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Stamp/DropdownContent"]
+layout_mode = 2
+text = "Очистить точки"
+
+[node name="PointsLabel" type="Label" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Stamp/DropdownContent"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+text = "Точек: 0"
+horizontal_alignment = 1
+
+[node name="Hint" type="Label" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Stamp/DropdownContent" unique_id=66367786]
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+text = "ЛКМ — добавить область с точками. Можно несколько раз: точки не пересекаются. Затем нажмите «Расставить схемы»."
+horizontal_alignment = 1
+autowrap_mode = 2
+
+[node name="FilterHint" type="Label" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Stamp/DropdownContent"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+text = "Фильтр из правой панели проверяется в точке спавна: если условие выполнено, ставится вся схема."
 horizontal_alignment = 1
 autowrap_mode = 2
 

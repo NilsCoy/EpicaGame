@@ -396,6 +396,7 @@ func _we_usage(from: Node) -> void:
 	rpc_id(from.player_id, '_message', '/we rotate <90|-90> — повернуть вокруг оси Y')
 	rpc_id(from.player_id, '_message', '/we mirror <x|y|z> — отразить выделение')
 	rpc_id(from.player_id, '_message', '/we schem — схемы: save/load/list')
+	rpc_id(from.player_id, '_message', 'Штамп схем — панель «Штамп схем» и кнопка «Браузер схем»')
 	rpc_id(from.player_id, '_message', 'Направления: up, down, right, left, forward, backward')
 
 ## Подсказка по команде /we schem.

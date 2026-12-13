@@ -28,6 +28,16 @@ const MAX_MOVE_BLOCKS: int = 500_000
 ## Схемы: расширение и предел числа блоков в схеме.
 const SCHEM_EXTENSION: String = ".json"
 const MAX_SCHEM_BLOCKS: int = 500_000
+## Штамп схем (автоматическая расстановка): пределы радиуса, числа схем
+## в наборе, числа точек и суммарного объёма записи.
+const MAX_STAMP_RADIUS: int = 64
+const MAX_STAMP_SCHEMS: int = 32
+const MAX_STAMP_SITES: int = 512
+const MAX_STAMP_BLOCKS: int = 500_000
+## На сколько блоков вниз искать землю под точкой штампа.
+const STAMP_SCAN_DEPTH: int = 128
+## Высота светового столбика-маркера точки штампа.
+const STAMP_MARKER_HEIGHT: float = 2.4
 ## Имя метода загрузчика чанков, который ставит меши в пул потоков.
 const REBUILD_METHOD: String = "rebuild_chunks"
 
@@ -35,6 +45,10 @@ const REBUILD_METHOD: String = "rebuild_chunks"
 signal selection_changed
 ## Сигнал: сообщение для интерфейса WorldEdit (сохранение/загрузка схем и т.п.).
 signal status_message(text: String)
+## Сигнал: сервер прислал список схем для браузера (имя, размер, превью).
+signal schematic_library_received(items: Array)
+## Сигнал: набор точек штампа изменился (добавлены, расставлены или очищены).
+signal stamp_points_updated(points: Array)
 
 var block_1: Vector3i
 var block_2: Vector3i
@@ -92,11 +106,27 @@ var _neighbor_dirs: Array[Vector3i] = [
 
 ## Потоки, которые сейчас считают фигуры (только главный поток).
 var _compute_threads: Array[Thread] = []
+## Кеш средних цветов текстур блоков для миниатюр схем.
+var _preview_color_cache: Dictionary = {}
+## Точки штампа, ожидающие подтверждения: id игрока -> Array[Vector3i].
+var _stamp_pending: Dictionary = {}
+## Точки штампа, показанные на этом клиенте (для счётчика и маркеров).
+var _stamp_points: Array = []
+## Маркеры точек штампа в мире (только на клиенте/хосте, не на выделенном сервере).
+var _stamp_marker_root: Node3D
+var _stamp_multimesh_instance: MultiMeshInstance3D
+var _stamp_marker_mesh: BoxMesh
 
 func _ready() -> void:
 	if not(OS.has_feature("dedicated_server")):
 		overlay = load("res://Scenes/Utilites/block_overlay.tscn").instantiate()
 		add_child(overlay)
+		_create_stamp_markers()
+	multiplayer.peer_disconnected.connect(_on_multiplayer_peer_disconnected)
+
+## Игрок отключился: его неподтверждённые точки штампа больше не нужны.
+func _on_multiplayer_peer_disconnected(id: int) -> void:
+	_stamp_pending.erase(id)
 
 ## Дожидается потоков расчёта перед выходом из дерева.
 func _exit_tree() -> void:
@@ -1108,6 +1138,158 @@ func get_schematic_origin() -> Vector3i:
 	return Vector3i(roundi(pos.x), floori(pos.y), roundi(pos.z))
 
 # ============================================================
+#  ШТАМП СХЕМ (автоматическая расстановка, аналог Stamp из Axiom)
+# ============================================================
+
+## Добавляет область с точками штампа вокруг center. Схемы пока НЕ ставятся:
+## точки копятся, несколько областей можно добавить подряд, а затем нажать
+## «Расставить схемы» (stamp_confirm). Точки не пересекаются: минимальное
+## расстояние учитывает размеры выбранных схем и настройку spacing.
+## entries: [{"name": String, "pivot": Vector3i, "chance": float 0..1}]
+## settings: spacing, density (0..1), random_yaw, random_flip, random_offset,
+## snap_to_ground, keep_existing, seed.
+func stamp_add_area(center: Vector3i, radius: int, entries: Array,
+		settings: Dictionary) -> void:
+	var clean_entries: Array = _clean_stamp_entries(entries)
+	if clean_entries.is_empty():
+		_emit_status("Не выбрано ни одной корректной схемы.")
+		return
+	var safe_radius: int = clampi(radius, 1, MAX_STAMP_RADIUS)
+	if safe_radius < radius:
+		_emit_status("Радиус штампа ограничен %d блоками." % MAX_STAMP_RADIUS)
+	var snapshot: Dictionary = get_edit_snapshot()
+	if multiplayer.is_server():
+		_stamp_add_area_on_server(
+			center, safe_radius, clean_entries, settings, snapshot,
+			multiplayer.get_unique_id()
+		)
+	else:
+		_stamp_add_rpc.rpc_id(1, center, safe_radius, clean_entries, settings, snapshot)
+
+## Подтверждает штамп: расставляет схемы во всех накопленных точках.
+## Блоки проходят через общий фильтр, шумовую палитру и ограничение выделением.
+func stamp_confirm(entries: Array, settings: Dictionary) -> void:
+	var clean_entries: Array = _clean_stamp_entries(entries)
+	if clean_entries.is_empty():
+		_emit_status("Не выбрано ни одной корректной схемы.")
+		return
+	var snapshot: Dictionary = get_edit_snapshot()
+	if multiplayer.is_server():
+		_stamp_confirm_on_server(
+			clean_entries, settings, snapshot, multiplayer.get_unique_id()
+		)
+	else:
+		_stamp_confirm_rpc.rpc_id(1, clean_entries, settings, snapshot)
+
+## Убирает все неподтверждённые точки штампа.
+func stamp_clear_points() -> void:
+	if multiplayer.is_server():
+		_stamp_clear_on_server(multiplayer.get_unique_id())
+	else:
+		_stamp_clear_rpc.rpc_id(1)
+
+## Текущие точки штампа (для интерфейса).
+func get_stamp_points() -> Array:
+	return _stamp_points.duplicate()
+
+## Прежний одноразовый вызов: добавить область и сразу расставить схемы.
+func stamp_schematics(center: Vector3i, radius: int, entries: Array,
+		settings: Dictionary) -> void:
+	stamp_add_area(center, radius, entries, settings)
+	stamp_confirm(entries, settings)
+
+## Проверяет и нормализует набор схем для штампа.
+func _clean_stamp_entries(entries: Array) -> Array:
+	var clean_entries: Array = []
+	var seen_names: Dictionary = {}
+	for entry_value: Variant in entries:
+		if not (entry_value is Dictionary):
+			continue
+		var entry: Dictionary = entry_value
+		var clean_name: String = _sanitize_schematic_name(str(entry.get("name", "")))
+		if clean_name == "" or seen_names.has(clean_name):
+			continue
+		var pivot_value: Variant = entry.get("pivot", Vector3i.ZERO)
+		var pivot: Vector3i = Vector3i.ZERO
+		if pivot_value is Vector3i:
+			pivot = pivot_value
+		elif pivot_value is Vector3:
+			pivot = Vector3i(pivot_value)
+		clean_entries.append({
+			"name": clean_name,
+			"pivot": pivot,
+			"chance": clampf(float(entry.get("chance", 1.0)), 0.0, 1.0),
+		})
+		seen_names[clean_name] = true
+		if clean_entries.size() >= MAX_STAMP_SCHEMS:
+			break
+	return clean_entries
+
+## Запрашивает у сервера список схем с размерами и миниатюрами для браузера.
+## Ответ приходит сигналом schematic_library_received.
+func request_schematic_library() -> void:
+	if multiplayer.is_server():
+		_send_schematic_library(multiplayer.get_unique_id())
+	else:
+		_schem_library_rpc.rpc_id(1)
+
+## Средний цвет текстуры блока для миниатюр. Если текстуры нет (выделенный
+## сервер без картинок), возвращается стабильный цвет по хешу имени блока.
+func get_block_preview_color(block_id: String, face: String = "side") -> Color:
+	var key: String = block_id + "|" + face
+	if _preview_color_cache.has(key):
+		var cached: Variant = _preview_color_cache[key]
+		if cached is Color:
+			return cached
+	var color: Color = Color(0.55, 0.55, 0.58, 1.0)
+	var data: Dictionary = BlockRegistry.blocks.get(block_id, {})
+	if str(data.get("type", "")) == "block":
+		var textures: Dictionary = data.get("textures", {})
+		var texture_path: String = str(textures.get(face, textures.get("side", "")))
+		if texture_path != "":
+			var texture: Texture2D = load(texture_path) as Texture2D
+			if texture != null:
+				var image: Image = texture.get_image()
+				if image != null:
+					color = _average_image_color(image)
+	if color == Color(0.55, 0.55, 0.58, 1.0):
+		var hash_value: int = abs(block_id.hash())
+		color = Color.from_hsv(
+			float(hash_value % 360) / 360.0, 0.35, 0.62, 1.0
+		)
+	_preview_color_cache[key] = color
+	return color
+
+## Средний цвет непрозрачных пикселей картинки (для миниатюры схемы).
+func _average_image_color(image: Image) -> Color:
+	if image.is_compressed():
+		image.decompress()
+	var width: int = image.get_width()
+	var height: int = image.get_height()
+	if width <= 0 or height <= 0:
+		return Color(0.55, 0.55, 0.58, 1.0)
+	var step: int = maxi(1, int(maxi(width, height) / 8))
+	var sum_r: float = 0.0
+	var sum_g: float = 0.0
+	var sum_b: float = 0.0
+	var count: int = 0
+	var x: int = 0
+	while x < width:
+		var y: int = 0
+		while y < height:
+			var pixel: Color = image.get_pixel(x, y)
+			if pixel.a >= 0.1:
+				sum_r += pixel.r
+				sum_g += pixel.g
+				sum_b += pixel.b
+				count += 1
+			y += step
+		x += step
+	if count <= 0:
+		return Color(0.55, 0.55, 0.58, 1.0)
+	return Color(sum_r / float(count), sum_g / float(count), sum_b / float(count), 1.0)
+
+# ============================================================
 #  ПОВОРОТ И ОТРАЖЕНИЕ ВЫДЕЛЕНИЯ
 # ============================================================
 
@@ -1438,6 +1620,622 @@ func _write_schematic_file(path: String, payload: Dictionary) -> bool:
 	file.store_string(JSON.stringify(payload, "\t"))
 	file.close()
 	return true
+
+## Читает схему с сервера и проверяет её структуру.
+## Возвращает {"ok", "name", "size": Vector3i, "blocks": Array} или ошибку.
+func _read_schematic_payload(name: String) -> Dictionary:
+	var clean_name: String = _sanitize_schematic_name(name)
+	if clean_name == "":
+		return {"ok": false, "message": "Некорректное имя схемы."}
+	var path: String = get_schem_dir().path_join(clean_name + SCHEM_EXTENSION)
+	if not FileAccess.file_exists(path):
+		return {"ok": false, "message": "Схема «%s» не найдена." % clean_name}
+	var file: FileAccess = FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		return {"ok": false, "message": "Не удалось открыть схему «%s»." % clean_name}
+	var text: String = file.get_as_text()
+	file.close()
+	var parsed: Variant = JSON.parse_string(text)
+	if not (parsed is Dictionary):
+		return {"ok": false, "message": "Файл схемы «%s» повреждён." % clean_name}
+	var payload: Dictionary = parsed
+	var entries_value: Variant = payload.get("blocks", [])
+	if not (entries_value is Array):
+		return {"ok": false, "message": "В схеме «%s» нет списка блоков." % clean_name}
+	var entries: Array = entries_value
+	if entries.is_empty():
+		return {"ok": false, "message": "Схема «%s» пустая." % clean_name}
+	if entries.size() > MAX_SCHEM_BLOCKS:
+		return {
+			"ok": false,
+			"message": "Схема «%s» слишком большая (макс. %d блоков)." % [
+				clean_name, MAX_SCHEM_BLOCKS,
+			],
+		}
+	var size: Vector3i = Vector3i.ONE
+	var size_value: Variant = payload.get("size", [])
+	if size_value is Array and (size_value as Array).size() >= 3:
+		var size_array: Array = size_value
+		size = Vector3i(int(size_array[0]), int(size_array[1]), int(size_array[2]))
+	return {
+		"ok": true,
+		"name": clean_name,
+		"size": size,
+		"blocks": entries,
+	}
+
+## Сервер: собирает список схем для браузера и отправляет инициатору.
+func _send_schematic_library(requester: int) -> void:
+	var names: Array[String] = list_schematics()
+	var items: Array = []
+	for name: String in names:
+		var payload: Dictionary = _read_schematic_payload(name)
+		if not bool(payload.get("ok", false)):
+			continue
+		var size_value: Variant = payload.get("size", Vector3i.ONE)
+		var size: Vector3i = Vector3i.ONE
+		if size_value is Vector3i:
+			size = size_value
+		var entries: Array = payload.get("blocks", [])
+		# Миниатюра не должна быть тяжёлой: берём не более 1500 блоков
+		# равномерной выборкой по списку.
+		var preview_limit: int = 1500
+		var stride: int = maxi(1, int(ceil(float(entries.size()) / float(preview_limit))))
+		var preview: Array = []
+		var index: int = 0
+		while index < entries.size():
+			var entry_value: Variant = entries[index]
+			index += stride
+			if not (entry_value is Dictionary):
+				continue
+			var entry: Dictionary = entry_value
+			var position_value: Variant = entry.get("p", [])
+			if not (position_value is Array):
+				continue
+			var position: Array = position_value
+			if position.size() < 3:
+				continue
+			preview.append({
+				"p": [int(position[0]), int(position[1]), int(position[2])],
+				"id": str(entry.get("id", "")),
+			})
+		items.append({
+			"name": str(payload.get("name", name)),
+			"size": [size.x, size.y, size.z],
+			"count": entries.size(),
+			"blocks": preview,
+		})
+	_deliver_schematic_library(requester, items)
+
+## Отдаёт готовый список схем инициатору: локально или RPC.
+func _deliver_schematic_library(requester: int, items: Array) -> void:
+	if requester == multiplayer.get_unique_id():
+		schematic_library_received.emit(items)
+	else:
+		_schem_library_result_rpc.rpc_id(requester, items)
+
+## Сервер: читает схемы набора и возвращает готовые payload'ы.
+func _stamp_load_payloads(entries: Array) -> Dictionary:
+	var payloads: Array = []
+	var missing: Array[String] = []
+	for entry_value: Variant in entries:
+		if not (entry_value is Dictionary):
+			continue
+		var entry: Dictionary = entry_value
+		var name: String = _sanitize_schematic_name(str(entry.get("name", "")))
+		if name == "":
+			continue
+		var payload: Dictionary = _read_schematic_payload(name)
+		if not bool(payload.get("ok", false)):
+			missing.append(name)
+			continue
+		var size: Vector3i = Vector3i.ONE
+		var size_value: Variant = payload.get("size", Vector3i.ONE)
+		if size_value is Vector3i:
+			size = size_value
+		var pivot_value: Variant = entry.get("pivot", Vector3i.ZERO)
+		var pivot: Vector3i = Vector3i(int(size.x / 2), 0, int(size.z / 2))
+		if pivot_value is Vector3i:
+			pivot = pivot_value
+		elif pivot_value is Vector3:
+			pivot = Vector3i(pivot_value)
+		payload["size"] = size
+		payload["pivot"] = pivot
+		payload["chance"] = clampf(float(entry.get("chance", 1.0)), 0.0, 1.0)
+		payloads.append(payload)
+	return {"payloads": payloads, "missing": missing}
+
+## Минимальное расстояние между точками: не меньше spacing и не меньше
+## диаметра описанной окружности самой крупной схемы. Радиус считается от
+## точки привязки до дальнего угла схемы, поэтому схемы с любым pivot и
+## поворотом не пересекаются друг с другом.
+func _stamp_min_distance(payloads: Array, spacing: float) -> float:
+	var max_radius: float = 0.0
+	for payload_value: Variant in payloads:
+		if not (payload_value is Dictionary):
+			continue
+		var payload: Dictionary = payload_value
+		var size: Vector3i = Vector3i(payload.get("size", Vector3i.ONE))
+		var pivot: Vector3i = Vector3i(payload.get("pivot", Vector3i.ZERO))
+		var max_x: int = maxi(size.x - 1, 1)
+		var max_z: int = maxi(size.z - 1, 1)
+		var corners: Array[Vector2i] = [
+			Vector2i(0, 0),
+			Vector2i(max_x, 0),
+			Vector2i(0, max_z),
+			Vector2i(max_x, max_z),
+		]
+		for corner: Vector2i in corners:
+			var dx: float = float(corner.x - pivot.x)
+			var dz: float = float(corner.y - pivot.z)
+			max_radius = maxf(max_radius, sqrt(dx * dx + dz * dz))
+	return maxf(spacing, ceil(max_radius * 2.0) + 1.0)
+
+## Есть ли уже точка ближе min_squared по XZ (высота не важна: схемы
+## не должны пересекаться в плане).
+func _stamp_has_nearby(points: Array, point: Vector3i, min_squared: float) -> bool:
+	for other_value: Variant in points:
+		if not (other_value is Vector3i):
+			continue
+		var other: Vector3i = other_value
+		var dx: float = float(point.x - other.x)
+		var dz: float = float(point.z - other.z)
+		if dx * dx + dz * dz < min_squared:
+			return true
+	return false
+
+## Подбирает точку для ячейки сетки: пробует случайные смещения, затем базу.
+## Возвращает Vector3i или null, если все варианты слишком близко к соседям.
+func _stamp_make_site(center: Vector3i, base_x: float, base_z: float,
+		cell: float, random_offset: bool, snap_to_ground: bool,
+		accepted: Array, min_squared: float,
+		rng: RandomNumberGenerator) -> Variant:
+	var offsets: Array[Vector2] = []
+	if random_offset:
+		var jitter: float = cell * 0.22
+		for i: int in 3:
+			offsets.append(Vector2(
+				rng.randf_range(-jitter, jitter),
+				rng.randf_range(-jitter, jitter)
+			))
+	offsets.append(Vector2.ZERO)
+	for offset: Vector2 in offsets:
+		var block_x: int = roundi(base_x + offset.x)
+		var block_z: int = roundi(base_z + offset.y)
+		var surface_y: int = _stamp_surface_y(center, block_x, block_z, snap_to_ground)
+		var candidate: Vector3i = Vector3i(block_x, surface_y, block_z)
+		if not _stamp_has_nearby(accepted, candidate, min_squared):
+			return candidate
+	return null
+
+## Сервер: добавляет точки в круге, пропуская близкие к уже стоящим.
+## Сами схемы не ставятся — только копятся точки до подтверждения.
+func _stamp_add_area_on_server(center: Vector3i, radius: int, entries: Array,
+		settings: Dictionary, snapshot: Dictionary, requester: int) -> void:
+	var loaded: Dictionary = _stamp_load_payloads(entries)
+	var payloads: Array = loaded.get("payloads", [])
+	var missing: Array[String] = loaded.get("missing", [])
+	if payloads.is_empty():
+		_deliver_stamp_points(
+			requester, _stamp_pending.get(requester, []),
+			"Схемы не найдены в серверной папке схем."
+		)
+		return
+	var spacing: float = clampf(float(settings.get("spacing", 6)), 1.0, 256.0)
+	var min_distance: float = _stamp_min_distance(payloads, spacing)
+	# Ячейка сетки на 1 блок больше минимума: округление координат не должно
+	# делать соседние точки ближе минимума.
+	var cell: float = min_distance + 1.0
+	var density: float = clampf(float(settings.get("density", 1.0)), 0.0, 1.0)
+	var random_offset: bool = bool(settings.get("random_offset", true))
+	var snap_to_ground: bool = bool(settings.get("snap_to_ground", true))
+	var selection_snapshot: Dictionary = snapshot.get("selection", {"type": "none"})
+
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	var seed_value: int = int(settings.get("seed", 0))
+	if seed_value == 0:
+		rng.randomize()
+	else:
+		rng.seed = seed_value
+
+	var accepted: Array = []
+	for point_value: Variant in _stamp_pending.get(requester, []):
+		if point_value is Vector3i:
+			accepted.append(point_value)
+	var existing_count: int = accepted.size()
+	var min_squared: float = min_distance * min_distance
+	var start_x: float = float(center.x - radius)
+	var start_z: float = float(center.z - radius)
+	var steps: int = int(floor(float(radius * 2) / cell)) + 1
+	var radius_squared: float = float(radius * radius)
+	var added: int = 0
+
+	var gx: int = 0
+	while gx <= steps:
+		var gz: int = 0
+		while gz <= steps:
+			if accepted.size() >= MAX_STAMP_SITES:
+				break
+			var base_x: float = start_x + cell * (float(gx) + 0.5)
+			var base_z: float = start_z + cell * (float(gz) + 0.5)
+			var base_dx: float = base_x - float(center.x)
+			var base_dz: float = base_z - float(center.z)
+			var inside: bool = base_dx * base_dx + base_dz * base_dz <= radius_squared + 0.25
+			gz += 1
+			if not inside:
+				continue
+			if density < 1.0 and rng.randf() > density:
+				continue
+			var candidate: Variant = _stamp_make_site(
+				center, base_x, base_z, cell, random_offset, snap_to_ground,
+				accepted, min_squared, rng
+			)
+			if not (candidate is Vector3i):
+				continue
+			if not is_pos_in_selection(candidate, selection_snapshot):
+				continue
+			accepted.append(candidate)
+			added += 1
+		gx += 1
+		if accepted.size() >= MAX_STAMP_SITES:
+			break
+
+	# Радиус меньше шага сетки: сетка не даёт ни одной клетки, поэтому
+	# пробуем одну точку в центре клика (если она не мешает старым точкам).
+	if added == 0 and cell > float(radius * 2):
+		var center_y: int = _stamp_surface_y(center, center.x, center.z, snap_to_ground)
+		var center_point: Vector3i = Vector3i(center.x, center_y, center.z)
+		if is_pos_in_selection(center_point, selection_snapshot):
+			if not _stamp_has_nearby(accepted, center_point, min_squared):
+				accepted.append(center_point)
+				added = 1
+
+	if accepted.is_empty():
+		_stamp_pending.erase(requester)
+	else:
+		_stamp_pending[requester] = accepted
+
+	var total: int = accepted.size()
+	var message: String = ""
+	if added <= 0:
+		message = "Новых точек нет: область слишком близко к уже добавленным. Всего точек: %d." % total
+	elif existing_count == 0:
+		message = "Добавлено точек: %d." % total
+	else:
+		message = "Добавлено точек: %d. Всего точек: %d." % [added, total]
+	if not missing.is_empty():
+		message += " Не найдены: %s." % ", ".join(missing)
+	_deliver_stamp_points(requester, accepted, message)
+
+## Для штампа фильтр — это условие «можно ли поставить схему в этой точке»,
+## а не маска отдельных блоков. Проверяем точку спавна и опорный блок под
+## ней: так работают «Свой блок», «Снизу», «Рядом» и «Только поверхность».
+func _stamp_filter_allows_site(site: Vector3i, filter: Dictionary) -> bool:
+	if not bool(filter.get("enabled", false)):
+		return true
+	if _passes_filter(site, filter, false):
+		return true
+	return _passes_filter(site + Vector3i.DOWN, filter, false)
+
+## Сервер: расставляет схемы во всех накопленных точках. Фильтр проверяется
+## один раз на точку спавна: если условие выполнено, ставится вся схема
+## целиком. Палитра и выделение продолжают действовать через _apply_ops,
+## история отмены пишется там же.
+func _stamp_confirm_on_server(entries: Array, settings: Dictionary,
+		snapshot: Dictionary, requester: int) -> void:
+	var sites: Array = _stamp_pending.get(requester, [])
+	if sites.is_empty():
+		_finish_world_edit_request(
+			requester, false,
+			"Нет точек штампа: сначала добавьте области ЛКМ.", {}
+		)
+		return
+	var loaded: Dictionary = _stamp_load_payloads(entries)
+	var payloads: Array = loaded.get("payloads", [])
+	var missing: Array[String] = loaded.get("missing", [])
+	if payloads.is_empty():
+		_finish_world_edit_request(
+			requester, false, "Схемы не найдены в серверной папке схем.", {}
+		)
+		return
+
+	# Страховка: если набор схем или настройки изменились после добавления
+	# областей, выкидываем точки, которые теперь стоят слишком близко.
+	var spacing: float = clampf(float(settings.get("spacing", 6)), 1.0, 256.0)
+	var min_distance: float = _stamp_min_distance(payloads, spacing)
+	var min_squared: float = min_distance * min_distance
+	var spaced_sites: Array = []
+	for site_value: Variant in sites:
+		if not (site_value is Vector3i):
+			continue
+		var site: Vector3i = site_value
+		if _stamp_has_nearby(spaced_sites, site, min_squared):
+			continue
+		spaced_sites.append(site)
+	if spaced_sites.is_empty():
+		_finish_world_edit_request(
+			requester, false,
+			"Точки стоят слишком близко для выбранных схем. Увеличьте расстояние или добавьте области заново.",
+			{}
+		)
+		return
+	sites = spaced_sites
+
+	var random_yaw: bool = bool(settings.get("random_yaw", true))
+	var random_flip: bool = bool(settings.get("random_flip", false))
+	var keep_existing: bool = bool(settings.get("keep_existing", true))
+	var filter_snapshot: Dictionary = snapshot.get("filter", {})
+
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	var seed_value: int = int(settings.get("seed", 0))
+	if seed_value == 0:
+		rng.randomize()
+	else:
+		rng.seed = seed_value
+
+	var ops: Array = []
+	var placed_cells: Dictionary = {}
+	var placed_sites: int = 0
+	var skipped_by_filter: int = 0
+	for site_value: Variant in sites:
+		if not (site_value is Vector3i):
+			continue
+		var site: Vector3i = site_value
+		# Фильтр — разрешение поставить схему в этой точке, а не маска
+		# отдельных блоков: при успехе ставится вся схема целиком.
+		if not _stamp_filter_allows_site(site, filter_snapshot):
+			skipped_by_filter += 1
+			continue
+		var payload: Dictionary = _pick_stamp_payload(payloads, rng)
+		if payload.is_empty():
+			continue
+		var yaw: int = 0
+		if random_yaw:
+			var yaw_index: int = rng.randi_range(0, 3)
+			yaw = yaw_index * 90
+		var flip_x: bool = random_flip and rng.randi_range(0, 1) == 1
+		var flip_z: bool = random_flip and rng.randi_range(0, 1) == 1
+		var pivot: Vector3i = Vector3i(payload.get("pivot", Vector3i.ZERO))
+		var entries_value: Variant = payload.get("blocks", [])
+		if not (entries_value is Array):
+			continue
+		var schematic_entries: Array = entries_value
+		var site_blocks: int = 0
+		for block_value: Variant in schematic_entries:
+			if not (block_value is Dictionary):
+				continue
+			var block: Dictionary = block_value
+			var position_value: Variant = block.get("p", [])
+			if not (position_value is Array):
+				continue
+			var position: Array = position_value
+			if position.size() < 3:
+				continue
+			var local: Vector3i = Vector3i(
+				int(position[0]), int(position[1]), int(position[2])
+			)
+			var block_id: String = _normalize_id(str(block.get("id", "")))
+			if block_id == "air" or not BlockRegistry.blocks.has(block_id):
+				continue
+			var offset: Vector3i = _stamp_transform_local(
+				local, pivot, yaw, flip_x, flip_z
+			)
+			var world_pos: Vector3i = site + offset
+			if keep_existing:
+				if placed_cells.has(world_pos):
+					continue
+				if _normalize_id(_get_block_id_at(world_pos)) != "air":
+					continue
+			var rotation: Vector3 = Vector3.UP
+			var rotation_value: Variant = block.get("r", [])
+			if rotation_value is Array and (rotation_value as Array).size() >= 3:
+				var rotation_array: Array = rotation_value
+				rotation = Vector3(
+					float(rotation_array[0]),
+					float(rotation_array[1]),
+					float(rotation_array[2])
+				)
+			rotation = _stamp_rotate_rotation(
+				_stamp_mirror_rotation(rotation, flip_x, flip_z), yaw
+			)
+			ops.append({
+				"pos": world_pos,
+				"id": block_id,
+				"rot": rotation,
+				"ignore_filter": true,
+			})
+			placed_cells[world_pos] = true
+			site_blocks += 1
+			if ops.size() > MAX_STAMP_BLOCKS:
+				_finish_world_edit_request(
+					requester, false,
+					"Слишком много блоков для штампа (макс. %d)." % MAX_STAMP_BLOCKS, {}
+				)
+				return
+		if site_blocks > 0:
+			placed_sites += 1
+
+	if ops.is_empty():
+		var empty_message: String = "Схемы не поместились: все клетки уже заняты."
+		if skipped_by_filter > 0:
+			empty_message = "Фильтр не разрешил поставить схему ни в одной точке."
+		_finish_world_edit_request(
+			requester, false, empty_message + " Точки сохранены.", {}
+		)
+		return
+
+	var written: int = _apply_ops(ops, snapshot)
+	if written <= 0:
+		_finish_world_edit_request(
+			requester, false,
+			"Штамп не поставил ни одного блока: проверьте выделение. Точки сохранены.", {}
+		)
+		return
+
+	_stamp_pending.erase(requester)
+	_deliver_stamp_points(requester, [], "")
+	var message: String = "Штамп: схем — %d, блоков — %d." % [
+		placed_sites, written,
+	]
+	if skipped_by_filter > 0:
+		message += " Пропущено по фильтру: %d." % skipped_by_filter
+	if not missing.is_empty():
+		message += " Не найдены: %s." % ", ".join(missing)
+	_finish_world_edit_request(requester, true, message, {})
+
+## Сервер: очищает неподтверждённые точки игрока.
+func _stamp_clear_on_server(requester: int) -> void:
+	_stamp_pending.erase(requester)
+	_deliver_stamp_points(requester, [], "Точки штампа очищены.")
+
+## Отдаёт список точек инициатору: локально (хост) или RPC клиенту.
+func _deliver_stamp_points(requester: int, points: Array, message: String) -> void:
+	if requester == multiplayer.get_unique_id():
+		_set_stamp_points(points)
+		if message != "":
+			_emit_status(message)
+	else:
+		_stamp_points_result_rpc.rpc_id(requester, points, message)
+
+## Создаёт контейнер и общий меш-маркер для точек штампа.
+## Маркеры видны сквозь блоки, поэтому точки легко найти на поверхности.
+func _create_stamp_markers() -> void:
+	_stamp_marker_root = Node3D.new()
+	_stamp_marker_root.name = "StampPointMarkers"
+	add_child(_stamp_marker_root)
+
+	_stamp_marker_mesh = BoxMesh.new()
+	_stamp_marker_mesh.size = Vector3(0.24, STAMP_MARKER_HEIGHT, 0.24)
+
+	var material: StandardMaterial3D = StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.albedo_color = Color(1.0, 0.72, 0.12, 0.85)
+	material.no_depth_test = true
+	material.render_priority = 4
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	_stamp_multimesh_instance = MultiMeshInstance3D.new()
+	_stamp_multimesh_instance.name = "StampPoints"
+	_stamp_multimesh_instance.material_override = material
+	_stamp_multimesh_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_stamp_multimesh_instance.multimesh = MultiMesh.new()
+	_stamp_marker_root.add_child(_stamp_multimesh_instance)
+	_update_stamp_markers()
+
+## Обновляет столбики-маркеры по текущему набору точек.
+func _update_stamp_markers() -> void:
+	if not is_instance_valid(_stamp_multimesh_instance):
+		return
+	var multimesh: MultiMesh = MultiMesh.new()
+	multimesh.transform_format = MultiMesh.TRANSFORM_3D
+	multimesh.mesh = _stamp_marker_mesh
+	multimesh.instance_count = _stamp_points.size()
+	for index: int in range(_stamp_points.size()):
+		var point_value: Variant = _stamp_points[index]
+		if not (point_value is Vector3i):
+			continue
+		var point: Vector3i = point_value
+		var origin: Vector3 = Vector3(point) + Vector3(
+			0.5, STAMP_MARKER_HEIGHT * 0.5 + 0.15, 0.5
+		)
+		multimesh.set_instance_transform(
+			index, Transform3D(Basis.IDENTITY, origin)
+		)
+	_stamp_multimesh_instance.multimesh = multimesh
+	_stamp_multimesh_instance.visible = _stamp_points.size() > 0
+
+## Применяет новый набор точек на клиенте: маркеры + сигнал интерфейсу.
+func _set_stamp_points(points: Array) -> void:
+	_stamp_points = points.duplicate()
+	_update_stamp_markers()
+	stamp_points_updated.emit(_stamp_points.duplicate())
+
+## Выбирает схему по весам (поле chance у каждой схемы).
+func _pick_stamp_payload(payloads: Array, rng: RandomNumberGenerator) -> Dictionary:
+	var total: float = 0.0
+	for payload_value: Variant in payloads:
+		if payload_value is Dictionary:
+			var payload: Dictionary = payload_value
+			total += maxf(float(payload.get("chance", 1.0)), 0.0)
+	if total <= 0.0:
+		return {}
+	var roll: float = rng.randf() * total
+	var accumulated: float = 0.0
+	for payload_value: Variant in payloads:
+		if not (payload_value is Dictionary):
+			continue
+		var payload: Dictionary = payload_value
+		accumulated += maxf(float(payload.get("chance", 1.0)), 0.0)
+		if roll <= accumulated:
+			return payload
+	var last_value: Variant = payloads[payloads.size() - 1]
+	if last_value is Dictionary:
+		var last: Dictionary = last_value
+		return last
+	return {}
+
+## Смещение блока схемы относительно точки привязки: случайное отражение
+## по X/Z вокруг точки привязки и поворот на 0/90/180/270° вокруг оси Y.
+func _stamp_transform_local(local: Vector3i, pivot: Vector3i,
+		yaw: int, flip_x: bool, flip_z: bool) -> Vector3i:
+	var dx: int = local.x - pivot.x
+	var dz: int = local.z - pivot.z
+	if flip_x:
+		dx = -dx
+	if flip_z:
+		dz = -dz
+	var dy: int = local.y - pivot.y
+	match yaw:
+		90:
+			return Vector3i(dz, dy, -dx)
+		180:
+			return Vector3i(-dx, dy, -dz)
+		270:
+			return Vector3i(-dz, dy, dx)
+		_:
+			return Vector3i(dx, dy, dz)
+
+## Отражение вектора ориентации блока (лестницы, двери) вместе со схемой.
+func _stamp_mirror_rotation(rotation: Vector3, flip_x: bool, flip_z: bool) -> Vector3:
+	var result: Vector3 = rotation
+	if flip_x:
+		result.x = -result.x
+	if flip_z:
+		result.z = -result.z
+	return result
+
+## Поворот вектора ориентации блока вместе со схемой.
+func _stamp_rotate_rotation(rotation: Vector3, yaw: int) -> Vector3:
+	match yaw:
+		90:
+			return Vector3(rotation.z, rotation.y, -rotation.x)
+		180:
+			return Vector3(-rotation.x, rotation.y, -rotation.z)
+		270:
+			return Vector3(-rotation.z, rotation.y, rotation.x)
+		_:
+			return rotation
+
+## Ищет поверхность под точкой штампа: поднимается над кликнутым блоком
+## и опускается до первого твёрдого блока. Без snap возвращает Y клика.
+func _stamp_surface_y(center: Vector3i, x: int, z: int, snap: bool) -> int:
+	if not snap:
+		return center.y
+	var probe: int = center.y
+	var guard: int = 0
+	while guard < 16 and _stamp_is_solid(Vector3i(x, probe, z)):
+		probe += 1
+		guard += 1
+	for depth: int in range(0, STAMP_SCAN_DEPTH):
+		if _stamp_is_solid(Vector3i(x, probe - depth, z)):
+			return probe - depth + 1
+	return probe
+
+## Есть ли в клетке твёрдый блок (учитывая незагруженные чанки как воздух).
+func _stamp_is_solid(pos: Vector3i) -> bool:
+	var block_id: String = _normalize_id(_get_block_id_at(pos))
+	return block_id != "air"
 
 ## Загружает схему из файла сервера, ставит блоки в origin и возвращает
 ## клиенту готовое выделение-куб.
@@ -1851,6 +2649,60 @@ func _selection_transform_rpc(action: String, param: int, source: Dictionary) ->
 		requester = multiplayer.get_unique_id()
 	_apply_selection_transform_on_server(action, param, source, requester)
 
+## RPC добавления области точек штампа: сервер копит точки, схемы пока не ставит.
+@rpc("any_peer", "reliable")
+func _stamp_add_rpc(center: Vector3i, radius: int, entries: Array,
+		settings: Dictionary, snapshot: Dictionary) -> void:
+	if not multiplayer.is_server():
+		return
+	var requester: int = multiplayer.get_remote_sender_id()
+	if requester == 0:
+		requester = multiplayer.get_unique_id()
+	_stamp_add_area_on_server(center, radius, entries, settings, snapshot, requester)
+
+## RPC подтверждения штампа: сервер расставляет схемы во всех накопленных точках.
+@rpc("any_peer", "reliable")
+func _stamp_confirm_rpc(entries: Array, settings: Dictionary,
+		snapshot: Dictionary) -> void:
+	if not multiplayer.is_server():
+		return
+	var requester: int = multiplayer.get_remote_sender_id()
+	if requester == 0:
+		requester = multiplayer.get_unique_id()
+	_stamp_confirm_on_server(entries, settings, snapshot, requester)
+
+## RPC очистки неподтверждённых точек штампа.
+@rpc("any_peer", "reliable")
+func _stamp_clear_rpc() -> void:
+	if not multiplayer.is_server():
+		return
+	var requester: int = multiplayer.get_remote_sender_id()
+	if requester == 0:
+		requester = multiplayer.get_unique_id()
+	_stamp_clear_on_server(requester)
+
+## Клиент: сервер прислал набор точек штампа (и, возможно, сообщение).
+@rpc("authority", "reliable")
+func _stamp_points_result_rpc(points: Array, message: String) -> void:
+	_set_stamp_points(points)
+	if message != "":
+		_emit_status(message)
+
+## RPC запроса списка схем для браузера.
+@rpc("any_peer", "reliable")
+func _schem_library_rpc() -> void:
+	if not multiplayer.is_server():
+		return
+	var requester: int = multiplayer.get_remote_sender_id()
+	if requester == 0:
+		requester = multiplayer.get_unique_id()
+	_send_schematic_library(requester)
+
+## Клиент: сервер прислал список схем.
+@rpc("authority", "reliable")
+func _schem_library_result_rpc(items: Array) -> void:
+	schematic_library_received.emit(items)
+
 # ============================================================
 #  ПОТОКИ РАСЧЁТА
 # ============================================================
@@ -1873,7 +2725,12 @@ func _compute_worker(thread: Thread, compute: Callable, sel: Dictionary) -> void
 func _on_compute_done(thread: Thread, ops: Array, snapshot: Dictionary) -> void:
 	thread.wait_to_finish()
 	_compute_threads.erase(thread)
+	_apply_ops(ops, snapshot)
 
+## Применяет готовые операции. Возвращает число реально записанных блоков.
+## Используется и фоновыми инструментами, и штампом схем. Все ограничения
+## (выделение, фильтр, шумовая палитра) действуют здесь, в одном месте.
+func _apply_ops(ops: Array, snapshot: Dictionary) -> int:
 	var selection_snapshot: Dictionary = snapshot.get("selection", {"type": "none"})
 	var filter_snapshot: Dictionary = snapshot.get("filter", {})
 	var palette_snapshot: Dictionary = snapshot.get("palette", {})
@@ -1885,12 +2742,16 @@ func _on_compute_done(thread: Thread, ops: Array, snapshot: Dictionary) -> void:
 	var cache: Dictionary = {}
 	var previous: Dictionary = {}
 	var written: Dictionary = {}
+	var applied: int = 0
 	for op: Dictionary in ops:
 		var pos: Vector3i = op.get("pos", Vector3i.ZERO)
 		if not is_pos_in_selection(pos, selection_snapshot):
 			continue
-		if not _passes_filter(pos, filter_snapshot, bool(op.get("surface_op", false))):
-			continue
+		# Штамп проверяет фильтр один раз на точку спавна и ставит схему
+		# целиком, поэтому его операции приходят с ignore_filter.
+		if not bool(op.get("ignore_filter", false)):
+			if not _passes_filter(pos, filter_snapshot, bool(op.get("surface_op", false))):
+				continue
 		if bool(op.get("solid_only", false)):
 			if _normalize_id(_get_block_id_at(pos)) == "air":
 				continue
@@ -1907,6 +2768,7 @@ func _on_compute_done(thread: Thread, ops: Array, snapshot: Dictionary) -> void:
 				"rot": _get_block_rotation_at(pos),
 			}
 		_set_block_world(cache, pos, block_id, rotation)
+		applied += 1
 		if record_history:
 			written[pos] = {"id": block_id, "rot": rotation}
 	if not multiplayer.is_server():
@@ -1914,6 +2776,7 @@ func _on_compute_done(thread: Thread, ops: Array, snapshot: Dictionary) -> void:
 
 	if record_history:
 		_record_history_step(previous, written)
+	return applied
 
 ## Складывает шаг истории в стек отмены: обратные операции (undo) и прямые
 ## операции (redo). Шаги, где ничего не изменилось, не записываются;

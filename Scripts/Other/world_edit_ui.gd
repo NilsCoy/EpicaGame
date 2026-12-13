@@ -2,6 +2,10 @@ extends Control
 ## UI world edit: выбор инструмента, установка точек выделения и вызов
 ## операций WorldEdit. Сами операции фильтруются по активному выделению внутри WorldEdit.
 
+const SCHEMATIC_PREVIEW_SCRIPT: GDScript = preload(
+	"res://Scripts/Other/schematic_preview.gd"
+)
+
 var current_block: String = ""
 var parent: Node
 
@@ -47,6 +51,24 @@ var _last_brush_button: String = ""
 ## Лассо: ограничение частоты обновления контура (перестроение мешей).
 var _last_lasso_update_ms: int = 0
 
+## Штамп схем: выбранные схемы [{"name", "pivot", "chance"}] и данные браузера.
+var _stamp_entries: Array = []
+var _schem_library: Array = []
+var _schem_browser: Control
+var _schem_grid: GridContainer
+var _schem_selected_label: Label
+var _schem_status_label: Label
+var _schem_config_panel: PanelContainer
+var _schem_config_name: Label
+var _schem_config_size: Label
+var _schem_pivot_x: LineEdit
+var _schem_pivot_y: LineEdit
+var _schem_pivot_z: LineEdit
+var _schem_chance: LineEdit
+var _config_schem_name: String = ""
+## Карточки браузера: имя схемы -> {"panel", "status", "preview"}.
+var _schem_cards: Dictionary = {}
+
 var selected_tool: String:
 	get():
 		if rectangle_select.content.window_visible:
@@ -65,6 +87,8 @@ var selected_tool: String:
 			return 'gradient'
 		elif terrain_panel.content.window_visible:
 			return 'terrain'
+		elif stamp_content.window_visible:
+			return 'stamp'
 		elif rock_panel.content.window_visible:
 			return 'rock'
 		elif sculpt_content.window_visible:
@@ -108,6 +132,13 @@ var selected_tool: String:
 @onready var rock_panel: RockTool = $ToolContainer/MarginContainer/ScrollContainer/MainContainer/Rock
 @onready var gradient_panel: GradientTool = $ToolContainer/MarginContainer/ScrollContainer/MainContainer/Gradient
 @onready var terrain_panel: TerrainTool = $ToolContainer/MarginContainer/ScrollContainer/MainContainer/Terrain
+@onready var stamp_panel: ToolPanel = $ToolContainer/MarginContainer/ScrollContainer/MainContainer/Stamp
+@onready var stamp_content: DropdownContent = $ToolContainer/MarginContainer/ScrollContainer/MainContainer/Stamp/DropdownContent
+@onready var stamp_browser_button: Button = $ToolContainer/MarginContainer/ScrollContainer/MainContainer/Stamp/DropdownContent/BrowserButton
+@onready var stamp_confirm_button: Button = $ToolContainer/MarginContainer/ScrollContainer/MainContainer/Stamp/DropdownContent/ConfirmButton
+@onready var stamp_clear_button: Button = $ToolContainer/MarginContainer/ScrollContainer/MainContainer/Stamp/DropdownContent/ClearPointsButton
+@onready var stamp_points_label: Label = $ToolContainer/MarginContainer/ScrollContainer/MainContainer/Stamp/DropdownContent/PointsLabel
+@onready var stamp_selected_label: Label = $ToolContainer/MarginContainer/ScrollContainer/MainContainer/Stamp/DropdownContent/SelectedLabel
 
 @onready var filter_enabled: LableEdit = $ManageContainer/MarginContainer/ScrollContainer/MainContainer/FilterEnabled
 @onready var filter_self: LableEdit = $ManageContainer/MarginContainer/ScrollContainer/MainContainer/FilterSelf
@@ -152,7 +183,15 @@ func _ready() -> void:
 	poly_select.points_changed.connect(_on_poly_points_changed)
 	WorldEdit.selection_changed.connect(_on_selection_changed)
 	WorldEdit.status_message.connect(_on_status_message)
+	WorldEdit.schematic_library_received.connect(_on_schematic_library_received)
+	WorldEdit.stamp_points_updated.connect(_on_stamp_points_updated)
 	visibility_changed.connect(_on_visibility_changed)
+	stamp_browser_button.pressed.connect(_open_schem_browser)
+	stamp_confirm_button.pressed.connect(_confirm_stamp)
+	stamp_clear_button.pressed.connect(_clear_stamp_points)
+	_build_schem_browser()
+	_update_stamp_selected_label()
+	_on_stamp_points_updated(WorldEdit.get_stamp_points())
 	_on_selection_changed()
 	_connect_manage_fields()
 
@@ -219,6 +258,8 @@ func _apply_tool(mouse_button: String) -> void:
 		_apply_gradient(mouse_button)
 	if selected_tool == 'terrain':
 		_apply_terrain(mouse_button)
+	if selected_tool == 'stamp':
+		_apply_stamp(mouse_button)
 	if selected_tool == 'sculpt':
 		_apply_sculpt(mouse_button)
 	if selected_tool == 'rock':
@@ -445,6 +486,76 @@ func _apply_terrain(mouse_button: String) -> void:
 		bool(tool_data.get('only_air', true))
 	)
 
+## Штамп схем: ЛКМ — добавить область с точками (схемы пока не ставятся).
+## Несколько кликов подряд добавляют несколько областей; точки не пересекаются.
+## Кнопка «Расставить схемы» подтверждает и ставит схемы во всех точках.
+func _apply_stamp(mouse_button: String) -> void:
+	if mouse_button != 'left':
+		return
+	if _stamp_entries.is_empty():
+		_on_status_message("Сначала выберите схемы в браузере (кнопка «Браузер схем»).")
+		return
+	if parent._get_select_block_pos() == null:
+		return
+	var hit: Vector3i = parent._get_select_block_pos()
+	var normal: Vector3 = Vector3.UP
+	if parent.has_method("_get_select_block_normal"):
+		var normal_value: Variant = parent._get_select_block_normal()
+		if normal_value is Vector3:
+			normal = normal_value
+	var origin: Vector3i = hit + Vector3i(normal)
+	var tool_data: Dictionary = stamp_panel.get_tool()
+	WorldEdit.stamp_add_area(
+		origin,
+		int(tool_data.get("radius", 12)),
+		_stamp_entries_payload(),
+		_stamp_settings_payload()
+	)
+
+## Набор схем для сервера: имя, точка привязки, шанс 0..1.
+func _stamp_entries_payload() -> Array:
+	var entries: Array = []
+	for entry_value: Variant in _stamp_entries:
+		if not (entry_value is Dictionary):
+			continue
+		var entry: Dictionary = entry_value
+		entries.append({
+			"name": str(entry.get("name", "")),
+			"pivot": Vector3i(entry.get("pivot", Vector3i.ZERO)),
+			"chance": clampf(float(entry.get("chance", 100.0)) / 100.0, 0.0, 1.0),
+		})
+	return entries
+
+## Настройки штампа из полей панели.
+func _stamp_settings_payload() -> Dictionary:
+	var tool_data: Dictionary = stamp_panel.get_tool()
+	return {
+		"spacing": int(tool_data.get("spacing", 6)),
+		"density": clampf(float(tool_data.get("density", 100)) / 100.0, 0.0, 1.0),
+		"random_yaw": bool(tool_data.get("random_yaw", true)),
+		"random_flip": bool(tool_data.get("random_flip", false)),
+		"random_offset": bool(tool_data.get("random_offset", true)),
+		"snap_to_ground": bool(tool_data.get("snap_to_ground", true)),
+		"keep_existing": bool(tool_data.get("keep_existing", true)),
+		"seed": randi(),
+	}
+
+## Подтверждение: расставить схемы во всех накопленных точках.
+func _confirm_stamp() -> void:
+	if _stamp_entries.is_empty():
+		_on_status_message("Сначала выберите схемы в браузере (кнопка «Браузер схем»).")
+		return
+	WorldEdit.stamp_confirm(_stamp_entries_payload(), _stamp_settings_payload())
+
+## Очистка неподтверждённых точек.
+func _clear_stamp_points() -> void:
+	WorldEdit.stamp_clear_points()
+
+## Сервер обновил набор точек штампа.
+func _on_stamp_points_updated(points: Array) -> void:
+	if is_instance_valid(stamp_points_label):
+		stamp_points_label.text = "Точек: %d" % points.size()
+
 ## Прямоугольник градиента показываем как выделение куба, только если не
 ## выбрано лассо/полигон/сфера — иначе градиент должен идти по ним.
 func _sync_gradient_rect_selection() -> void:
@@ -561,8 +672,11 @@ func _on_poly_points_changed(points: Array) -> void:
 
 ## UI скрыли (Esc/TAB) — выходим из режима перемещения, чтобы гизмо не осталось.
 func _on_visibility_changed() -> void:
-	if not visible and move_mode:
-		_set_move_mode(false)
+	if not visible:
+		if _schem_browser != null:
+			_schem_browser.visible = false
+		if move_mode:
+			_set_move_mode(false)
 
 ## Синхронизирует UI с активным выделением (в т.ч. после /we expand).
 func _on_selection_changed() -> void:
@@ -1056,3 +1170,497 @@ func _load_schematic() -> void:
 		_on_status_message("Введите название схемы для загрузки.")
 		return
 	WorldEdit.load_schematic(name, WorldEdit.get_schematic_origin())
+
+# ============================================================
+#  БРАУЗЕР СХЕМ И ШТАМП
+# ============================================================
+
+## Создаёт окно браузера схем программно, чтобы не менять вручную
+## отредактированное дерево основной сцены.
+func _build_schem_browser() -> void:
+	var root: Control = Control.new()
+	root.name = "SchematicBrowser"
+	root.visible = false
+	root.z_index = 50
+	root.mouse_filter = Control.MOUSE_FILTER_STOP
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(root)
+	_schem_browser = root
+
+	var dim: ColorRect = ColorRect.new()
+	dim.color = Color(0.0, 0.0, 0.0, 0.62)
+	dim.mouse_filter = Control.MOUSE_FILTER_STOP
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.add_child(dim)
+
+	var window: PanelContainer = PanelContainer.new()
+	window.anchor_left = 0.1
+	window.anchor_top = 0.06
+	window.anchor_right = 0.9
+	window.anchor_bottom = 0.94
+	window.mouse_filter = Control.MOUSE_FILTER_STOP
+	root.add_child(window)
+
+	var margin: MarginContainer = MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 16)
+	margin.add_theme_constant_override("margin_top", 12)
+	margin.add_theme_constant_override("margin_right", 16)
+	margin.add_theme_constant_override("margin_bottom", 12)
+	window.add_child(margin)
+
+	var column: VBoxContainer = VBoxContainer.new()
+	column.add_theme_constant_override("separation", 10)
+	margin.add_child(column)
+
+	var header: HBoxContainer = HBoxContainer.new()
+	header.add_theme_constant_override("separation", 10)
+	column.add_child(header)
+
+	var title: Label = Label.new()
+	title.text = "Браузер схем"
+	title.add_theme_font_size_override("font_size", 30)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(title)
+
+	var refresh: Button = Button.new()
+	refresh.text = "Обновить"
+	refresh.pressed.connect(_request_schem_library)
+	header.add_child(refresh)
+
+	var close: Button = Button.new()
+	close.text = "Закрыть"
+	close.pressed.connect(_close_schem_browser)
+	header.add_child(close)
+
+	var hint: Label = Label.new()
+	hint.text = "Клик по карточке — выбрать или убрать схему. «Настроить» — точка привязки и шанс."
+	hint.add_theme_font_size_override("font_size", 18)
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	column.add_child(hint)
+
+	var body: HBoxContainer = HBoxContainer.new()
+	body.add_theme_constant_override("separation", 12)
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	column.add_child(body)
+
+	var scroll: ScrollContainer = ScrollContainer.new()
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	body.add_child(scroll)
+
+	_schem_grid = GridContainer.new()
+	_schem_grid.columns = 3
+	_schem_grid.add_theme_constant_override("h_separation", 10)
+	_schem_grid.add_theme_constant_override("v_separation", 10)
+	_schem_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(_schem_grid)
+
+	_build_schem_config_panel(body)
+
+	_schem_status_label = Label.new()
+	_schem_status_label.text = "Откройте браузер, чтобы загрузить схемы с сервера."
+	_schem_status_label.add_theme_font_size_override("font_size", 18)
+	_schem_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	column.add_child(_schem_status_label)
+
+## Правая панель браузера: точка привязки и шанс выбранной схемы.
+func _build_schem_config_panel(parent: Node) -> void:
+	_schem_config_panel = PanelContainer.new()
+	_schem_config_panel.custom_minimum_size = Vector2(310, 0)
+	_schem_config_panel.visible = false
+	parent.add_child(_schem_config_panel)
+
+	var margin: MarginContainer = MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 10)
+	margin.add_theme_constant_override("margin_top", 10)
+	margin.add_theme_constant_override("margin_right", 10)
+	margin.add_theme_constant_override("margin_bottom", 10)
+	_schem_config_panel.add_child(margin)
+
+	var column: VBoxContainer = VBoxContainer.new()
+	column.add_theme_constant_override("separation", 8)
+	margin.add_child(column)
+
+	_schem_config_name = Label.new()
+	_schem_config_name.text = "Настройка схемы"
+	_schem_config_name.add_theme_font_size_override("font_size", 22)
+	_schem_config_name.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	column.add_child(_schem_config_name)
+
+	_schem_config_size = Label.new()
+	_schem_config_size.text = ""
+	_schem_config_size.add_theme_font_size_override("font_size", 17)
+	column.add_child(_schem_config_size)
+
+	var pivot_label: Label = Label.new()
+	pivot_label.text = "Точка привязки (X / Y / Z):"
+	pivot_label.add_theme_font_size_override("font_size", 18)
+	column.add_child(pivot_label)
+
+	var pivot_row: HBoxContainer = HBoxContainer.new()
+	pivot_row.add_theme_constant_override("separation", 6)
+	column.add_child(pivot_row)
+	_schem_pivot_x = _make_small_line_edit()
+	_schem_pivot_y = _make_small_line_edit()
+	_schem_pivot_z = _make_small_line_edit()
+	pivot_row.add_child(_schem_pivot_x)
+	pivot_row.add_child(_schem_pivot_y)
+	pivot_row.add_child(_schem_pivot_z)
+
+	var chance_label: Label = Label.new()
+	chance_label.text = "Шанс (вес), %:"
+	chance_label.add_theme_font_size_override("font_size", 18)
+	column.add_child(chance_label)
+	_schem_chance = _make_small_line_edit()
+	column.add_child(_schem_chance)
+
+	var pivot_hint: Label = Label.new()
+	pivot_hint.text = "0 по Y — низ схемы стоит на земле. X/Z по умолчанию — центр."
+	pivot_hint.add_theme_font_size_override("font_size", 15)
+	pivot_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	column.add_child(pivot_hint)
+
+	var chance_hint: Label = Label.new()
+	chance_hint.text = "Шанс — вес схемы: чем больше, тем чаще она выбирается."
+	chance_hint.add_theme_font_size_override("font_size", 15)
+	chance_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	column.add_child(chance_hint)
+
+	var reset: Button = Button.new()
+	reset.text = "Сбросить точку в центр"
+	reset.pressed.connect(_reset_schem_config_pivot)
+	column.add_child(reset)
+
+	var apply: Button = Button.new()
+	apply.text = "Применить"
+	apply.pressed.connect(_apply_schem_config)
+	column.add_child(apply)
+
+## Маленькое поле ввода для панели настроек.
+func _make_small_line_edit() -> LineEdit:
+	var edit: LineEdit = LineEdit.new()
+	edit.custom_minimum_size = Vector2(64, 0)
+	edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	edit.add_theme_font_size_override("font_size", 18)
+	return edit
+
+## Открывает браузер и обновляет список схем с сервера.
+func _open_schem_browser() -> void:
+	if _schem_browser == null:
+		return
+	_schem_browser.visible = true
+	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+	_request_schem_library()
+
+func _close_schem_browser() -> void:
+	if _schem_browser != null:
+		_schem_browser.visible = false
+
+func _request_schem_library() -> void:
+	if _schem_status_label != null:
+		_schem_status_label.text = "Загрузка списка схем с сервера..."
+	WorldEdit.request_schematic_library()
+
+## Сервер прислал список схем: обновляем сетку и чистим исчезнувшие схемы.
+func _on_schematic_library_received(items: Array) -> void:
+	_schem_library = items
+	var available: Dictionary = {}
+	for item_value: Variant in items:
+		if item_value is Dictionary:
+			var item: Dictionary = item_value
+			available[str(item.get("name", ""))] = true
+	for index: int in range(_stamp_entries.size() - 1, -1, -1):
+		var entry_value: Variant = _stamp_entries[index]
+		if not (entry_value is Dictionary):
+			_stamp_entries.remove_at(index)
+			continue
+		var entry: Dictionary = entry_value
+		if not available.has(str(entry.get("name", ""))):
+			_stamp_entries.remove_at(index)
+	if _config_schem_name != "" and not available.has(_config_schem_name):
+		_config_schem_name = ""
+		if _schem_config_panel != null:
+			_schem_config_panel.visible = false
+	_rebuild_schem_cards()
+	_update_stamp_selected_label()
+	if _schem_status_label != null:
+		_schem_status_label.text = "Найдено схем: %d." % items.size()
+
+## Перестраивает сетку карточек по данным сервера.
+func _rebuild_schem_cards() -> void:
+	if _schem_grid == null:
+		return
+	for child: Node in _schem_grid.get_children():
+		_schem_grid.remove_child(child)
+		child.queue_free()
+	_schem_cards.clear()
+	if _schem_library.is_empty():
+		var empty: Label = Label.new()
+		empty.text = "Схем пока нет.\nСохраните выделение кнопкой «Сохранить» в панели схем."
+		empty.add_theme_font_size_override("font_size", 20)
+		empty.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		empty.custom_minimum_size = Vector2(620, 80)
+		_schem_grid.add_child(empty)
+		return
+	for item_value: Variant in _schem_library:
+		if not (item_value is Dictionary):
+			continue
+		var item: Dictionary = item_value
+		_make_schem_card(item)
+	_refresh_schem_cards()
+
+## Карточка схемы: миниатюра, название, кнопка настройки и статус выбора.
+func _make_schem_card(item: Dictionary) -> void:
+	var name: String = str(item.get("name", ""))
+	if name == "":
+		return
+	var card: PanelContainer = PanelContainer.new()
+	card.custom_minimum_size = Vector2(188, 236)
+	card.mouse_filter = Control.MOUSE_FILTER_STOP
+	card.gui_input.connect(_on_schem_card_gui_input.bind(name))
+	_schem_grid.add_child(card)
+
+	var margin: MarginContainer = MarginContainer.new()
+	margin.mouse_filter = Control.MOUSE_FILTER_PASS
+	card.add_child(margin)
+
+	var column: VBoxContainer = VBoxContainer.new()
+	column.add_theme_constant_override("separation", 4)
+	column.mouse_filter = Control.MOUSE_FILTER_PASS
+	margin.add_child(column)
+
+	var preview: Control = SCHEMATIC_PREVIEW_SCRIPT.new() as Control
+	preview.custom_minimum_size = Vector2(170, 140)
+	preview.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	preview.call("set_preview", item)
+	column.add_child(preview)
+
+	var title: Label = Label.new()
+	title.text = name
+	title.add_theme_font_size_override("font_size", 18)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	column.add_child(title)
+
+	var count_label: Label = Label.new()
+	count_label.text = "%d блоков" % int(item.get("count", 0))
+	count_label.add_theme_font_size_override("font_size", 14)
+	count_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	count_label.modulate = Color(0.7, 0.7, 0.72)
+	count_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	column.add_child(count_label)
+
+	var config_button: Button = Button.new()
+	config_button.text = "Настроить"
+	config_button.pressed.connect(_open_schem_config.bind(name))
+	column.add_child(config_button)
+
+	var status: Label = Label.new()
+	status.text = "Не выбрана"
+	status.add_theme_font_size_override("font_size", 15)
+	status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	status.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	column.add_child(status)
+
+	_schem_cards[name] = {
+		"panel": card,
+		"status": status,
+		"preview": preview,
+	}
+
+## Клик по карточке выбирает или убирает схему из набора штампа.
+func _on_schem_card_gui_input(event: InputEvent, name: String) -> void:
+	var mouse_event: InputEventMouseButton = event as InputEventMouseButton
+	if mouse_event == null:
+		return
+	if not mouse_event.pressed or mouse_event.button_index != MOUSE_BUTTON_LEFT:
+		return
+	_toggle_stamp_entry(name)
+	accept_event()
+
+## Находит схему в списке сервера.
+func _find_schem_library_item(name: String) -> Dictionary:
+	for item_value: Variant in _schem_library:
+		if not (item_value is Dictionary):
+			continue
+		var item: Dictionary = item_value
+		if str(item.get("name", "")) == name:
+			return item
+	return {}
+
+## Размер схемы из ответа сервера.
+func _schem_item_size(item: Dictionary) -> Vector3i:
+	var size_value: Variant = item.get("size", [1, 1, 1])
+	if size_value is Vector3i:
+		return size_value
+	if size_value is Array:
+		var size_array: Array = size_value
+		if size_array.size() >= 3:
+			return Vector3i(
+				int(size_array[0]), int(size_array[1]), int(size_array[2])
+			)
+	return Vector3i.ONE
+
+## Схема по умолчанию: низ на земле, центр по X/Z, шанс 100%.
+func _make_default_stamp_entry(item: Dictionary) -> Dictionary:
+	var size: Vector3i = _schem_item_size(item)
+	return {
+		"name": str(item.get("name", "")),
+		"pivot": Vector3i(int(size.x / 2), 0, int(size.z / 2)),
+		"chance": 100.0,
+	}
+
+## Выбранная схема по имени или пустой словарь.
+func _get_stamp_entry(name: String) -> Dictionary:
+	for entry_value: Variant in _stamp_entries:
+		if not (entry_value is Dictionary):
+			continue
+		var entry: Dictionary = entry_value
+		if str(entry.get("name", "")) == name:
+			return entry
+	return {}
+
+func _remove_stamp_entry(name: String) -> void:
+	for index: int in range(_stamp_entries.size() - 1, -1, -1):
+		var entry_value: Variant = _stamp_entries[index]
+		if not (entry_value is Dictionary):
+			continue
+		var entry: Dictionary = entry_value
+		if str(entry.get("name", "")) == name:
+			_stamp_entries.remove_at(index)
+
+## Добавляет/убирает схему из набора штампа.
+func _toggle_stamp_entry(name: String) -> void:
+	var existing: Dictionary = _get_stamp_entry(name)
+	if not existing.is_empty():
+		_remove_stamp_entry(name)
+		if _schem_status_label != null:
+			_schem_status_label.text = "Схема «%s» убрана из набора." % name
+	else:
+		var item: Dictionary = _find_schem_library_item(name)
+		if item.is_empty():
+			return
+		_stamp_entries.append(_make_default_stamp_entry(item))
+		if _schem_status_label != null:
+			_schem_status_label.text = "Схема «%s» добавлена в набор." % name
+	_refresh_schem_cards()
+
+## Обновляет подсветку карточек и счётчик выбранных схем.
+func _refresh_schem_cards() -> void:
+	for name_value: Variant in _schem_cards.keys():
+		_apply_schem_card_style(str(name_value))
+	_update_stamp_selected_label()
+
+func _apply_schem_card_style(name: String) -> void:
+	var card_info_value: Variant = _schem_cards.get(name, {})
+	if not (card_info_value is Dictionary):
+		return
+	var card_info: Dictionary = card_info_value
+	if card_info.is_empty():
+		return
+	var selected: bool = not _get_stamp_entry(name).is_empty()
+	var style: StyleBoxFlat = StyleBoxFlat.new()
+	style.bg_color = Color(0.12, 0.13, 0.16, 1.0)
+	style.border_color = (
+		Color(0.36, 0.86, 0.46, 1.0) if selected else Color(0.28, 0.30, 0.34, 1.0)
+	)
+	style.set_border_width_all(3 if selected else 1)
+	style.set_corner_radius_all(6)
+	style.set_content_margin_all(6)
+	var panel_value: Variant = card_info.get("panel", null)
+	if panel_value is PanelContainer:
+		var panel: PanelContainer = panel_value
+		panel.add_theme_stylebox_override("panel", style)
+	var status_value: Variant = card_info.get("status", null)
+	if status_value is Label:
+		var status: Label = status_value
+		status.text = "Выбрана" if selected else "Не выбрана"
+		status.modulate = (
+			Color(0.62, 1.0, 0.62, 1.0) if selected else Color(0.65, 0.65, 0.68, 1.0)
+		)
+	var preview_value: Variant = card_info.get("preview", null)
+	if preview_value is Control:
+		var preview: Control = preview_value
+		var entry: Dictionary = _get_stamp_entry(name)
+		if entry.is_empty():
+			preview.call("set_pivot_visible", false)
+		else:
+			preview.call("set_pivot", Vector3i(entry.get("pivot", Vector3i.ZERO)))
+
+func _update_stamp_selected_label() -> void:
+	if is_instance_valid(stamp_selected_label):
+		stamp_selected_label.text = "Выбрано схем: %d" % _stamp_entries.size()
+
+## Открывает настройки схемы в правой панели браузера.
+func _open_schem_config(name: String) -> void:
+	var item: Dictionary = _find_schem_library_item(name)
+	if item.is_empty():
+		return
+	_config_schem_name = name
+	var size: Vector3i = _schem_item_size(item)
+	var entry: Dictionary = _get_stamp_entry(name)
+	if entry.is_empty():
+		entry = _make_default_stamp_entry(item)
+	var pivot: Vector3i = Vector3i(entry.get("pivot", Vector3i.ZERO))
+	var chance: float = float(entry.get("chance", 100.0))
+	_schem_config_name.text = "Настройка: " + name
+	_schem_config_size.text = "Размер: %d×%d×%d" % [size.x, size.y, size.z]
+	_schem_pivot_x.text = str(pivot.x)
+	_schem_pivot_y.text = str(pivot.y)
+	_schem_pivot_z.text = str(pivot.z)
+	_schem_chance.text = str(int(round(chance)))
+	_schem_config_panel.visible = true
+
+## Сохраняет точку привязки и шанс; если схема ещё не выбрана, добавляет её.
+func _apply_schem_config() -> void:
+	if _config_schem_name == "":
+		return
+	var item: Dictionary = _find_schem_library_item(_config_schem_name)
+	if item.is_empty():
+		return
+	var size: Vector3i = _schem_item_size(item)
+	var pivot_x: int = clampi(
+		str(_schem_pivot_x.text).to_int(), -size.x, size.x
+	)
+	var pivot_y: int = clampi(
+		str(_schem_pivot_y.text).to_int(), -size.y, size.y
+	)
+	var pivot_z: int = clampi(
+		str(_schem_pivot_z.text).to_int(), -size.z, size.z
+	)
+	var chance: float = clampf(str(_schem_chance.text).to_float(), 0.0, 100.0)
+	var entry: Dictionary = _get_stamp_entry(_config_schem_name)
+	if entry.is_empty():
+		entry = _make_default_stamp_entry(item)
+		_stamp_entries.append(entry)
+	entry["pivot"] = Vector3i(pivot_x, pivot_y, pivot_z)
+	entry["chance"] = chance
+	if _schem_status_label != null:
+		_schem_status_label.text = "Схема «%s»: точка (%d, %d, %d), шанс %d%%." % [
+			_config_schem_name, pivot_x, pivot_y, pivot_z, int(round(chance)),
+		]
+	_refresh_schem_cards()
+
+func _reset_schem_config_pivot() -> void:
+	if _config_schem_name == "":
+		return
+	var item: Dictionary = _find_schem_library_item(_config_schem_name)
+	if item.is_empty():
+		return
+	var size: Vector3i = _schem_item_size(item)
+	_schem_pivot_x.text = str(int(size.x / 2))
+	_schem_pivot_y.text = "0"
+	_schem_pivot_z.text = str(int(size.z / 2))
+
+## Esc закрывает браузер, не закрывая остальной интерфейс.
+func _unhandled_input(event: InputEvent) -> void:
+	var key: InputEventKey = event as InputEventKey
+	if key == null or not key.pressed or key.echo:
+		return
+	if key.keycode != KEY_ESCAPE:
+		return
+	if _schem_browser != null and _schem_browser.visible:
+		_close_schem_browser()
+		get_viewport().set_input_as_handled()
