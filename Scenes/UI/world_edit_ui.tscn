@@ -6,6 +6,13 @@
 [ext_resource type="Script" uid="uid://d4llxo7w8pdcx" path="res://Scripts/Other/world_edit_ui.gd" id="4_weui"]
 [ext_resource type="Script" uid="uid://cfru16btgsu6i" path="res://Scripts/Other/rectangle_select_tool.gd" id="5_rect"]
 [ext_resource type="Script" uid="uid://cifmoamrc0jlr" path="res://Scripts/Other/poly_select_tool.gd" id="6_poly"]
+[ext_resource type="Script" uid="uid://b1lh6qr2qrh0v" path="res://Scripts/Other/lasso_select_tool.gd" id="7_lasso"]
+[ext_resource type="Script" uid="uid://djr5arsw178pm" path="res://Scripts/Other/sphere_select_tool.gd" id="8_sphere_sel"]
+[ext_resource type="Script" uid="uid://bwokghcq7brba" path="res://Scripts/Other/magic_select_tool.gd" id="9_magic"]
+[ext_resource type="Script" uid="uid://cxuuyygp800e1" path="res://Scripts/Other/rock_tool.gd" id="10_rock"]
+[ext_resource type="Script" uid="uid://di8nax07lwtdd" path="res://Scripts/Other/gradient_tool.gd" id="11_gradient"]
+[ext_resource type="Script" uid="uid://rl68ayv0ujgu" path="res://Scripts/Other/brush_tool.gd" id="12_brush"]
+[ext_resource type="Script" uid="uid://dpfolc65sjhp8" path="res://Scripts/Other/terrain_tool.gd" id="13_terrain"]
 
 [sub_resource type="ButtonGroup" id="ButtonGroup_jjus3"]
 allow_unpress = true
@@ -122,6 +129,7 @@ metadata/_edit_lock_ = true
 [node name="ScrollContainer" type="ScrollContainer" parent="ToolContainer/MarginContainer" unique_id=1654662895]
 custom_minimum_size = Vector2(300, 0)
 layout_mode = 2
+horizontal_scroll_mode = 0
 metadata/_edit_lock_ = true
 
 [node name="MainContainer" type="VBoxContainer" parent="ToolContainer/MarginContainer/ScrollContainer" unique_id=792253935]
@@ -170,6 +178,112 @@ layout_mode = 2
 focus_mode = 0
 theme_override_font_sizes/font_size = 32
 text = "Снять выделение"
+
+[node name="MoveSelect" type="Button" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer" unique_id=1466756188]
+layout_mode = 2
+focus_mode = 0
+theme_override_font_sizes/font_size = 28
+toggle_mode = true
+text = "Двигать выделение"
+
+[node name="MoveSelectHint" type="Label" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer" unique_id=1466756189]
+visible = false
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+text = "Зажми ЛКМ на стрелке оси и тяни. Alt — выход, ПКМ — отмена"
+horizontal_alignment = 1
+autowrap_mode = 2
+
+[node name="TransformTitle" type="Label" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer" unique_id=915781567]
+layout_mode = 2
+theme_override_font_sizes/font_size = 24
+text = "Поворот и отражение"
+horizontal_alignment = 1
+
+[node name="RotateContainer" type="HBoxContainer" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer" unique_id=915781568]
+layout_mode = 2
+
+[node name="RotateLeft" type="Button" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/RotateContainer" unique_id=915781569]
+layout_mode = 2
+size_flags_horizontal = 3
+focus_mode = 0
+theme_override_font_sizes/font_size = 22
+text = "Поворот -90°"
+
+[node name="RotateRight" type="Button" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/RotateContainer" unique_id=915781570]
+layout_mode = 2
+size_flags_horizontal = 3
+focus_mode = 0
+theme_override_font_sizes/font_size = 22
+text = "Поворот +90°"
+
+[node name="MirrorContainer" type="HBoxContainer" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer" unique_id=915781571]
+layout_mode = 2
+
+[node name="MirrorX" type="Button" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/MirrorContainer" unique_id=915781572]
+layout_mode = 2
+size_flags_horizontal = 3
+focus_mode = 0
+theme_override_font_sizes/font_size = 18
+text = "Зеркало X"
+
+[node name="MirrorY" type="Button" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/MirrorContainer" unique_id=915781573]
+layout_mode = 2
+size_flags_horizontal = 3
+focus_mode = 0
+theme_override_font_sizes/font_size = 18
+text = "Зеркало Y"
+
+[node name="MirrorZ" type="Button" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/MirrorContainer" unique_id=915781574]
+layout_mode = 2
+size_flags_horizontal = 3
+focus_mode = 0
+theme_override_font_sizes/font_size = 18
+text = "Зеркало Z"
+
+[node name="TransformHint" type="Label" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer" unique_id=915781575]
+layout_mode = 2
+theme_override_font_sizes/font_size = 17
+text = "Поворот вокруг оси Y: размеры X и Z меняются местами, низ остаётся на месте. Ctrl+Z — отмена."
+horizontal_alignment = 1
+autowrap_mode = 2
+
+[node name="SchematicTitle" type="Label" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer" unique_id=915781576]
+layout_mode = 2
+theme_override_font_sizes/font_size = 24
+text = "Схемы"
+horizontal_alignment = 1
+
+[node name="SchematicName" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer" unique_id=915781577 instance=ExtResource("2_jjus3")]
+layout_mode = 2
+text = "Название схемы"
+value = ""
+
+[node name="SchematicButtons" type="HBoxContainer" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer" unique_id=915781578]
+layout_mode = 2
+
+[node name="SchemSave" type="Button" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/SchematicButtons" unique_id=915781579]
+layout_mode = 2
+size_flags_horizontal = 3
+focus_mode = 0
+theme_override_font_sizes/font_size = 22
+text = "Сохранить"
+
+[node name="SchemLoad" type="Button" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/SchematicButtons" unique_id=915781580]
+layout_mode = 2
+size_flags_horizontal = 3
+focus_mode = 0
+theme_override_font_sizes/font_size = 22
+text = "Загрузить"
+
+[node name="SchematicHint" type="Label" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer" unique_id=915781581]
+layout_mode = 2
+theme_override_font_sizes/font_size = 17
+text = "Сохранение — в папку сервера saves/schems.
+Загрузка — к блоку под прицелом, сразу с выделением.
+/we schem list — список."
+horizontal_alignment = 1
+autowrap_mode = 2
 
 [node name="RectangleSelect" type="PanelContainer" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer" unique_id=725796892]
 layout_mode = 2
@@ -266,6 +380,101 @@ autowrap_mode = 2
 [node name="PointsContainer" type="VBoxContainer" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/PolySelect/DropdownContent" unique_id=1531193185]
 layout_mode = 2
 size_flags_horizontal = 3
+
+[node name="LassoSelect" type="PanelContainer" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer" unique_id=915781493]
+layout_mode = 2
+script = ExtResource("7_lasso")
+tool_type = "lasso_select"
+
+[node name="DropdownContent" type="VBoxContainer" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/LassoSelect" unique_id=915781494 node_paths=PackedStringArray("switch_button")]
+layout_mode = 2
+script = ExtResource("3_33kp7")
+switch_button = NodePath("HeadButton")
+
+[node name="HeadButton" type="CheckButton" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/LassoSelect/DropdownContent" unique_id=915781495]
+layout_mode = 2
+focus_mode = 0
+theme_override_font_sizes/font_size = 32
+button_group = SubResource("ButtonGroup_jjus3")
+text = "Выделение лассо"
+
+[node name="Hint" type="Label" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/LassoSelect/DropdownContent" unique_id=915781496]
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+text = "Зажми ЛКМ и обведи область, отпусти — готово. Строить можно только внутри контура"
+horizontal_alignment = 1
+autowrap_mode = 2
+
+[node name="SphereSelect" type="PanelContainer" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer" unique_id=915781497]
+layout_mode = 2
+script = ExtResource("8_sphere_sel")
+tool_type = "sphere_select"
+
+[node name="DropdownContent" type="VBoxContainer" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/SphereSelect" unique_id=915781498 node_paths=PackedStringArray("switch_button")]
+layout_mode = 2
+script = ExtResource("3_33kp7")
+switch_button = NodePath("HeadButton")
+
+[node name="HeadButton" type="CheckButton" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/SphereSelect/DropdownContent" unique_id=915781499]
+layout_mode = 2
+focus_mode = 0
+theme_override_font_sizes/font_size = 32
+button_group = SubResource("ButtonGroup_jjus3")
+text = "Выделение сферы"
+
+[node name="Hint" type="Label" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/SphereSelect/DropdownContent" unique_id=915781500]
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+text = "ЛКМ — центр, ПКМ — точка на радиусе"
+horizontal_alignment = 1
+autowrap_mode = 2
+
+[node name="MagicSelect" type="PanelContainer" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer" unique_id=915781501]
+layout_mode = 2
+script = ExtResource("9_magic")
+tool_type = "magic_select"
+
+[node name="DropdownContent" type="VBoxContainer" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/MagicSelect" unique_id=915781502 node_paths=PackedStringArray("switch_button")]
+layout_mode = 2
+script = ExtResource("3_33kp7")
+switch_button = NodePath("HeadButton")
+
+[node name="HeadButton" type="CheckButton" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/MagicSelect/DropdownContent" unique_id=915781503]
+layout_mode = 2
+focus_mode = 0
+theme_override_font_sizes/font_size = 32
+button_group = SubResource("ButtonGroup_jjus3")
+text = "Магическое выделение"
+
+[node name="Compare" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/MagicSelect/DropdownContent" unique_id=915781504 instance=ExtResource("2_jjus3")]
+layout_mode = 2
+text = "Сравнение"
+value = "block"
+
+[node name="Limit" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/MagicSelect/DropdownContent" unique_id=915781505 instance=ExtResource("2_jjus3")]
+layout_mode = 2
+text = "Лимит"
+input_type = "int"
+value = "32768"
+
+[node name="SearchRange" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/MagicSelect/DropdownContent" unique_id=915781506 instance=ExtResource("2_jjus3")]
+layout_mode = 2
+text = "Радиус поиска"
+input_type = "int"
+value = "1"
+
+[node name="SurfaceOnly" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/MagicSelect/DropdownContent" unique_id=915781507 instance=ExtResource("2_jjus3")]
+layout_mode = 2
+text = "Только поверхность"
+input_type = "bool"
+value = "false"
+
+[node name="Hint" type="Label" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/MagicSelect/DropdownContent" unique_id=915781508]
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+text = "Сравнение: block / solid / any. ЛКМ — выделить связные блоки"
+horizontal_alignment = 1
+autowrap_mode = 2
 
 [node name="GeometricTitle" type="Label" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer" unique_id=134755775]
 layout_mode = 2
@@ -501,6 +710,204 @@ text = "Сила"
 input_type = "int"
 value = "1"
 
+[node name="Hint" type="Label" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Sculpt/DropdownContent" unique_id=915781491]
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+text = "Сварка: ЛКМ — нарастить массу, ПКМ — врезаться. Работает с любой стороны."
+horizontal_alignment = 1
+autowrap_mode = 2
+
+[node name="Brush" type="PanelContainer" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer" unique_id=915781537]
+layout_mode = 2
+script = ExtResource("12_brush")
+tool_type = "brush"
+
+[node name="DropdownContent" type="VBoxContainer" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Brush" unique_id=915781538 node_paths=PackedStringArray("switch_button")]
+layout_mode = 2
+script = ExtResource("3_33kp7")
+switch_button = NodePath("HeadButton")
+
+[node name="HeadButton" type="CheckButton" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Brush/DropdownContent" unique_id=915781539]
+layout_mode = 2
+focus_mode = 0
+theme_override_font_sizes/font_size = 32
+button_group = SubResource("ButtonGroup_jjus3")
+text = "Кисть"
+
+[node name="Radius" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Brush/DropdownContent" unique_id=915781540 instance=ExtResource("2_jjus3")]
+layout_mode = 2
+text = "Радиус"
+input_type = "int"
+value = "3"
+
+[node name="Hint" type="Label" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Brush/DropdownContent" unique_id=915781541]
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+text = "Зажми ПКМ и веди — перекраска существующих блоков"
+horizontal_alignment = 1
+autowrap_mode = 2
+
+[node name="Rock" type="PanelContainer" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer" unique_id=915781509]
+layout_mode = 2
+script = ExtResource("10_rock")
+tool_type = "rock"
+
+[node name="DropdownContent" type="VBoxContainer" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Rock" unique_id=915781510 node_paths=PackedStringArray("switch_button")]
+layout_mode = 2
+script = ExtResource("3_33kp7")
+switch_button = NodePath("HeadButton")
+
+[node name="HeadButton" type="CheckButton" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Rock/DropdownContent" unique_id=915781511]
+layout_mode = 2
+focus_mode = 0
+theme_override_font_sizes/font_size = 32
+button_group = SubResource("ButtonGroup_jjus3")
+text = "Скалы (Rock)"
+
+[node name="Radius" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Rock/DropdownContent" unique_id=915781512 instance=ExtResource("2_jjus3")]
+layout_mode = 2
+text = "Радиус"
+input_type = "int"
+value = "6"
+
+[node name="Amplitude" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Rock/DropdownContent" unique_id=915781513 instance=ExtResource("2_jjus3")]
+layout_mode = 2
+text = "Высота"
+input_type = "int"
+value = "3"
+
+[node name="NoiseScale" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Rock/DropdownContent" unique_id=915781514 instance=ExtResource("2_jjus3")]
+layout_mode = 2
+text = "Масштаб шума"
+input_type = "float"
+value = "8.0"
+
+[node name="Smoothing" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Rock/DropdownContent" unique_id=915781515 instance=ExtResource("2_jjus3")]
+layout_mode = 2
+text = "Сглаживание"
+input_type = "int"
+value = "1"
+
+[node name="Seed" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Rock/DropdownContent" unique_id=915781516 instance=ExtResource("2_jjus3")]
+layout_mode = 2
+text = "Сид (0 = случайный)"
+input_type = "int"
+value = "0"
+
+[node name="Hint" type="Label" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Rock/DropdownContent" unique_id=915781517]
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+text = "ЛКМ — скальная поверхность. Активный блок + шумовая палитра"
+horizontal_alignment = 1
+autowrap_mode = 2
+
+[node name="Terrain" type="PanelContainer" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer" unique_id=915781550]
+layout_mode = 2
+script = ExtResource("13_terrain")
+tool_type = "terrain"
+
+[node name="DropdownContent" type="VBoxContainer" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Terrain" unique_id=915781551 node_paths=PackedStringArray("switch_button")]
+layout_mode = 2
+script = ExtResource("3_33kp7")
+switch_button = NodePath("HeadButton")
+
+[node name="HeadButton" type="CheckButton" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Terrain/DropdownContent" unique_id=915781552]
+layout_mode = 2
+focus_mode = 0
+theme_override_font_sizes/font_size = 32
+button_group = SubResource("ButtonGroup_jjus3")
+text = "Ландшафт (шум)"
+
+[node name="TerrainSize" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Terrain/DropdownContent" unique_id=915781553 instance=ExtResource("2_jjus3")]
+layout_mode = 2
+text = "Размер (XZ)"
+input_type = "int"
+value = "16"
+
+[node name="Height" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Terrain/DropdownContent" unique_id=915781554 instance=ExtResource("2_jjus3")]
+layout_mode = 2
+text = "Высота (Y)"
+input_type = "int"
+value = "16"
+
+[node name="NoiseScale" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Terrain/DropdownContent" unique_id=915781555 instance=ExtResource("2_jjus3")]
+layout_mode = 2
+text = "Масштаб шума"
+input_type = "float"
+value = "12.0"
+
+[node name="Octaves" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Terrain/DropdownContent" unique_id=915781556 instance=ExtResource("2_jjus3")]
+layout_mode = 2
+text = "Октавы"
+input_type = "int"
+value = "3"
+
+[node name="Seed" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Terrain/DropdownContent" unique_id=915781557 instance=ExtResource("2_jjus3")]
+layout_mode = 2
+text = "Сид (0 = случайный)"
+input_type = "int"
+value = "0"
+
+[node name="OnlyAir" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Terrain/DropdownContent" unique_id=915781558 instance=ExtResource("2_jjus3")]
+layout_mode = 2
+text = "Только воздух"
+input_type = "bool"
+value = "true"
+
+[node name="Hint" type="Label" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Terrain/DropdownContent" unique_id=915781559]
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+text = "ЛКМ — шумовой ландшафт в кубе вверх от точки. Активный блок + шумовая палитра"
+horizontal_alignment = 1
+autowrap_mode = 2
+
+[node name="ExtraTitle" type="Label" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer" unique_id=915781492]
+layout_mode = 2
+theme_override_font_sizes/font_size = 32
+text = "Дополнительные инструменты"
+horizontal_alignment = 1
+vertical_alignment = 1
+uppercase = true
+
+[node name="Gradient" type="PanelContainer" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer" unique_id=915781518]
+layout_mode = 2
+script = ExtResource("11_gradient")
+tool_type = "gradient"
+
+[node name="DropdownContent" type="VBoxContainer" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Gradient" unique_id=915781519 node_paths=PackedStringArray("switch_button")]
+layout_mode = 2
+script = ExtResource("3_33kp7")
+switch_button = NodePath("HeadButton")
+
+[node name="HeadButton" type="CheckButton" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Gradient/DropdownContent" unique_id=915781520]
+layout_mode = 2
+focus_mode = 0
+theme_override_font_sizes/font_size = 32
+button_group = SubResource("ButtonGroup_jjus3")
+text = "Градиент"
+
+[node name="Blocks" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Gradient/DropdownContent" unique_id=915781521 instance=ExtResource("2_jjus3")]
+layout_mode = 2
+text = "Блоки"
+value = "stone,cobblestone,gravel"
+
+[node name="Mode" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Gradient/DropdownContent" unique_id=915781522 instance=ExtResource("2_jjus3")]
+layout_mode = 2
+text = "Тип"
+value = "plane"
+
+[node name="Interpolation" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Gradient/DropdownContent" unique_id=915781523 instance=ExtResource("2_jjus3")]
+layout_mode = 2
+text = "Интерполяция"
+value = "linear"
+
+[node name="Hint" type="Label" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Gradient/DropdownContent" unique_id=915781524]
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+text = "ЛКМ — начало, ПКМ — конец. Тип: plane / sphere. Интерполяция: linear / nearest / bezier"
+horizontal_alignment = 1
+autowrap_mode = 2
+
 [node name="ManageContainer" type="PanelContainer" parent="." unique_id=881997714]
 layout_mode = 1
 anchors_preset = 11
@@ -533,12 +940,143 @@ metadata/_edit_lock_ = true
 [node name="FilterTitle" type="Label" parent="ManageContainer/MarginContainer/ScrollContainer/MainContainer" unique_id=865355022]
 layout_mode = 2
 theme_override_font_sizes/font_size = 32
-text = "Фильтр"
+text = "Фильтр блоков"
 horizontal_alignment = 1
 vertical_alignment = 1
 uppercase = true
 
-[node name="BlockID" parent="ManageContainer/MarginContainer/ScrollContainer/MainContainer" unique_id=1834313975 instance=ExtResource("2_jjus3")]
+[node name="FilterHint" type="Label" parent="ManageContainer/MarginContainer/ScrollContainer/MainContainer" unique_id=915781542]
 layout_mode = 2
-text = "Block ID"
+theme_override_font_sizes/font_size = 20
+text = "Включается сам, когда заполнено условие"
+horizontal_alignment = 1
+autowrap_mode = 2
+
+[node name="FilterEnabled" parent="ManageContainer/MarginContainer/ScrollContainer/MainContainer" unique_id=915781525 instance=ExtResource("2_jjus3")]
+layout_mode = 2
+text = "Включить фильтр"
+input_type = "bool"
+value = "false"
+
+[node name="FilterSelf" parent="ManageContainer/MarginContainer/ScrollContainer/MainContainer" unique_id=915781526 instance=ExtResource("2_jjus3")]
+layout_mode = 2
+text = "Свой блок (id,id)"
 value = ""
+
+[node name="FilterAbove" parent="ManageContainer/MarginContainer/ScrollContainer/MainContainer" unique_id=915781527 instance=ExtResource("2_jjus3")]
+layout_mode = 2
+text = "Сверху (id,id)"
+value = ""
+
+[node name="FilterBelow" parent="ManageContainer/MarginContainer/ScrollContainer/MainContainer" unique_id=915781528 instance=ExtResource("2_jjus3")]
+layout_mode = 2
+text = "Снизу (id,id)"
+value = ""
+
+[node name="FilterNeighbor" parent="ManageContainer/MarginContainer/ScrollContainer/MainContainer" unique_id=915781529 instance=ExtResource("2_jjus3")]
+layout_mode = 2
+text = "Рядом (id,id)"
+value = ""
+
+[node name="FilterSurfaceOnly" parent="ManageContainer/MarginContainer/ScrollContainer/MainContainer" unique_id=915781530 instance=ExtResource("2_jjus3")]
+layout_mode = 2
+text = "Только поверхность"
+input_type = "bool"
+value = "false"
+
+[node name="PaletteTitle" type="Label" parent="ManageContainer/MarginContainer/ScrollContainer/MainContainer" unique_id=915781531]
+layout_mode = 2
+theme_override_font_sizes/font_size = 32
+text = "Шумовая палитра"
+horizontal_alignment = 1
+vertical_alignment = 1
+uppercase = true
+
+[node name="PaletteHint" type="Label" parent="ManageContainer/MarginContainer/ScrollContainer/MainContainer" unique_id=915781543]
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+text = "Включается при изменении списка блоков"
+horizontal_alignment = 1
+autowrap_mode = 2
+
+[node name="PaletteEnabled" parent="ManageContainer/MarginContainer/ScrollContainer/MainContainer" unique_id=915781532 instance=ExtResource("2_jjus3")]
+layout_mode = 2
+text = "Включить шум"
+input_type = "bool"
+value = "false"
+
+[node name="PaletteBlocks" parent="ManageContainer/MarginContainer/ScrollContainer/MainContainer" unique_id=915781533 instance=ExtResource("2_jjus3")]
+layout_mode = 2
+text = "Блоки (id:вес,...)"
+value = "stone:3,dirt:2"
+
+[node name="PaletteScale" parent="ManageContainer/MarginContainer/ScrollContainer/MainContainer" unique_id=915781534 instance=ExtResource("2_jjus3")]
+layout_mode = 2
+text = "Масштаб"
+input_type = "int"
+value = "8"
+
+[node name="PaletteSeed" parent="ManageContainer/MarginContainer/ScrollContainer/MainContainer" unique_id=915781535 instance=ExtResource("2_jjus3")]
+layout_mode = 2
+text = "Сид"
+input_type = "int"
+value = "0"
+
+[node name="PaletteOctaves" parent="ManageContainer/MarginContainer/ScrollContainer/MainContainer" unique_id=915781536 instance=ExtResource("2_jjus3")]
+layout_mode = 2
+text = "Октавы"
+input_type = "int"
+value = "3"
+
+[node name="PalettePreviewTitle" type="Label" parent="ManageContainer/MarginContainer/ScrollContainer/MainContainer" unique_id=915781560]
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+text = "Превью шума"
+horizontal_alignment = 1
+
+[node name="PalettePreview" type="TextureRect" parent="ManageContainer/MarginContainer/ScrollContainer/MainContainer" unique_id=915781561]
+texture_filter = 1
+custom_minimum_size = Vector2(0, 150)
+layout_mode = 2
+expand_mode = 1
+stretch_mode = 5
+
+[node name="MoveBanner" type="PanelContainer" parent="." unique_id=915781562]
+visible = false
+layout_mode = 1
+anchors_preset = 5
+anchor_left = 0.5
+anchor_right = 0.5
+offset_left = -310.0
+offset_top = 24.0
+offset_right = 310.0
+offset_bottom = 138.0
+grow_horizontal = 2
+mouse_filter = 2
+
+[node name="MarginContainer" type="MarginContainer" parent="MoveBanner" unique_id=915781563]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/margin_left = 18
+theme_override_constants/margin_top = 10
+theme_override_constants/margin_right = 18
+theme_override_constants/margin_bottom = 10
+
+[node name="VBoxContainer" type="VBoxContainer" parent="MoveBanner/MarginContainer" unique_id=915781564]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 6
+
+[node name="MoveBannerTitle" type="Label" parent="MoveBanner/MarginContainer/VBoxContainer" unique_id=915781565]
+layout_mode = 2
+theme_override_font_sizes/font_size = 28
+text = "Перемещение выделения"
+horizontal_alignment = 1
+
+[node name="MoveBannerText" type="Label" parent="MoveBanner/MarginContainer/VBoxContainer" unique_id=915781566]
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+text = "Зажми ЛКМ на стрелке оси и тяни мышь.
+Alt — выйти и вернуть камеру"
+horizontal_alignment = 1
+autowrap_mode = 2

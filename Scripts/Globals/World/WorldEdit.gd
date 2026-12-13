@@ -16,21 +16,76 @@ const CHUNK_SCENE_PATH: String = "res://Scenes/MapSystem/chunk.tscn"
 const DEFAULT_CHUNKS_PATH: String = "../Map/Chunks"  # относительно WorldEdit, если он в Main
 const MAX_BLOCKS: int = 2_000_000                     # предохранитель от гигантских операций
 const MAX_COORD: int = 1_000_000                      # защита от переполнения при округлении
+const MAX_BRUSH_RADIUS: int = 64                      # предел радиуса кистей sculpt/rock
+const MAX_SCULPT_RADIUS: int = 32                     # предел радиуса сварки-скульпта
+const MAX_SCULPT_DEPTH: int = 32                      # предел высоты сварки-скульпта
+const MAX_GRADIENT_BLOCKS: int = 500_000              # предел объёма градиента
+## История отмен: сколько шагов хранить и сколько блоков максимум на шаг.
+const MAX_HISTORY_STEPS: int = 50
+const MAX_HISTORY_BLOCKS: int = 500_000
+## Предел числа блоков, переносимых инструментом «двигать выделение».
+const MAX_MOVE_BLOCKS: int = 500_000
+## Схемы: расширение и предел числа блоков в схеме.
+const SCHEM_EXTENSION: String = ".json"
+const MAX_SCHEM_BLOCKS: int = 500_000
 ## Имя метода загрузчика чанков, который ставит меши в пул потоков.
 const REBUILD_METHOD: String = "rebuild_chunks"
 
 ## Сигнал: активное выделение изменилось (создано, расширено, очищено).
 signal selection_changed
+## Сигнал: сообщение для интерфейса WorldEdit (сохранение/загрузка схем и т.п.).
+signal status_message(text: String)
 
 var block_1: Vector3i
 var block_2: Vector3i
 
 var overlay: Node
 
+## История изменений (только на сервере): массивы снимков обратных операций.
+## Стек отмены и стек повтора. Ctrl+Z / Ctrl+Y вызывают undo()/redo().
+var _undo_stack: Array = []
+var _redo_stack: Array = []
+
 ## Активное выделение блоков. Пустое ({"type": "none"}) — ограничения нет.
-## rect: {"type", "min": Vector3i, "max": Vector3i}
-## poly: {"type", "points": Array[Vector3i], "y_min": int, "y_max": int}
+## rect:   {"type", "min": Vector3i, "max": Vector3i}
+## poly:   {"type", "points": Array[Vector3i], "y_min": int, "y_max": int}
+## sphere: {"type", "center": Vector3i, "radius": float}
+## blocks: {"type", "cells": {Vector3i: true}, "min": Vector3i, "max": Vector3i}
 var selection: Dictionary = {"type": "none"}
+
+## Фильтр операций (аналог Tool Masks из Axiom). Проверяется для каждой
+## записываемой клетки и работает для всех инструментов, включая
+## операции внутри выделения.
+##   enabled      — включён ли фильтр
+##   self         — id блока, который должен быть в целевой клетке ("" = любой)
+##   above        — id блока сверху ("" = любой)
+##   below        — id блока снизу ("" = любой)
+##   neighbor     — id, который должен встречаться у любого из 6 соседей
+##   surface_only — писать только в блоки, у которых есть воздушный сосед
+var edit_filter: Dictionary = {
+	"enabled": false,
+	"self": "",
+	"above": "",
+	"below": "",
+	"neighbor": "",
+	"surface_only": false,
+}
+
+## Шумовая палитра: несколько блоков с весами, выбираемых по 3D-шуму.
+## blocks: Array словарей {"id": String, "weight": float}
+var noise_palette: Dictionary = {
+	"enabled": false,
+	"blocks": [],
+	"scale": 8.0,
+	"seed": 0,
+	"octaves": 3,
+}
+
+## Шесть ортогональных соседей — используется фильтрами и magic select.
+var _neighbor_dirs: Array[Vector3i] = [
+	Vector3i.UP, Vector3i.DOWN, Vector3i.LEFT,
+	Vector3i.RIGHT, Vector3i.FORWARD, Vector3i.BACK,
+]
 
 ## Контейнер, в котором лежат чанки (узел Chunks). Если не задан — ищется по пути.
 @export var chunks_container: Node = null
@@ -62,6 +117,15 @@ func has_selection() -> bool:
 func get_selection_snapshot() -> Dictionary:
 	return selection.duplicate(true)
 
+## Полный снимок настроек редактирования для RPC:
+## выделение + фильтр + шумовая палитра.
+func get_edit_snapshot() -> Dictionary:
+	return {
+		"selection": selection.duplicate(true),
+		"filter": edit_filter.duplicate(true),
+		"palette": noise_palette.duplicate(true),
+	}
+
 ## Полностью снимает выделение.
 func clear_selection() -> void:
 	if not has_selection():
@@ -89,7 +153,9 @@ func set_rect_selection(point_a: Vector3i, point_b: Vector3i) -> void:
 ## Выделение полигона. Точки задают контур в плоскости XZ, вертикальный диапазон
 ## вычисляется по их Y. Если полигон уже был активен, вертикальный диапазон
 ## сохраняется (его меняет /we expand up/down).
-func set_polygon_selection(points: Array) -> void:
+## full_height — выделение по всей высоте (лассо): Y не ограничивается,
+## поэтому кисти не обрезаются сверху/снизу.
+func set_polygon_selection(points: Array, full_height: bool = false) -> void:
 	var poly: Array = []
 	for point: Variant in points:
 		if point is Vector3i:
@@ -102,7 +168,12 @@ func set_polygon_selection(points: Array) -> void:
 
 	var y_min: int
 	var y_max: int
-	if has_selection() and str(selection.get("type", "")) == "poly":
+	var was_full_height: bool = (
+		has_selection() and
+		str(selection.get("type", "")) == "poly" and
+		bool(selection.get("full_height", false))
+	)
+	if has_selection() and str(selection.get("type", "")) == "poly" and was_full_height == full_height:
 		# Сохраняем уже расширенный вертикальный диапазон.
 		y_min = int(selection.get("y_min", 0))
 		y_max = int(selection.get("y_max", 0))
@@ -119,9 +190,55 @@ func set_polygon_selection(points: Array) -> void:
 		"type": "poly",
 		"points": poly,
 		"y_min": mini(y_min, y_max),
-		"y_max": maxi(y_min, y_max)
+		"y_max": maxi(y_min, y_max),
+		"full_height": full_height,
+		"lasso": full_height,
 	}
 	selection_changed.emit()
+
+## Выделение-сфера (аналог sphere select). Радиус задаётся в блоках.
+func set_sphere_selection(center: Vector3i, radius: float) -> void:
+	if radius <= 0.0:
+		clear_selection()
+		return
+	selection = {
+		"type": "sphere",
+		"center": center,
+		"radius": radius,
+	}
+	selection_changed.emit()
+
+## Выделение по набору клеток (результат magic select).
+## cells — Dictionary вида {Vector3i: true}.
+func set_blocks_selection(cells: Dictionary) -> void:
+	if cells.is_empty():
+		clear_selection()
+		return
+
+	var min_pos: Vector3i = Vector3i(MAX_COORD, MAX_COORD, MAX_COORD)
+	var max_pos: Vector3i = Vector3i(-MAX_COORD, -MAX_COORD, -MAX_COORD)
+	for cell: Variant in cells.keys():
+		var pos: Vector3i = Vector3i(cell)
+		min_pos.x = mini(min_pos.x, pos.x)
+		min_pos.y = mini(min_pos.y, pos.y)
+		min_pos.z = mini(min_pos.z, pos.z)
+		max_pos.x = maxi(max_pos.x, pos.x)
+		max_pos.y = maxi(max_pos.y, pos.y)
+		max_pos.z = maxi(max_pos.z, pos.z)
+
+	selection = {
+		"type": "blocks",
+		"cells": cells.duplicate(),
+		"min": min_pos,
+		"max": max_pos,
+	}
+	selection_changed.emit()
+
+## Возвращает клетки активного выделения-набора (пустой словарь, если тип другой).
+func get_blocks_selection() -> Dictionary:
+	if str(selection.get("type", "")) != "blocks":
+		return {}
+	return (selection.get("cells", {}) as Dictionary).duplicate()
 
 ## Возвращает точки активного полигона (пустой массив, если выделен не полигон).
 func get_polygon_points() -> Array:
@@ -149,11 +266,22 @@ func is_pos_in_selection(pos: Vector3i, sel: Dictionary = {}) -> bool:
 			pos.z >= min_pos.z and pos.z <= max_pos.z
 		)
 	if kind == "poly":
-		var y_min: int = int(active.get("y_min", 0))
-		var y_max: int = int(active.get("y_max", 0))
-		if pos.y < mini(y_min, y_max) or pos.y > maxi(y_min, y_max):
-			return false
-		return _is_point_in_polygon(Vector2(pos.x, pos.z), active.get("points", []))
+		if not bool(active.get("full_height", false)):
+			var y_min: int = int(active.get("y_min", 0))
+			var y_max: int = int(active.get("y_max", 0))
+			if pos.y < mini(y_min, y_max) or pos.y > maxi(y_min, y_max):
+				return false
+		# Контур рисуется через центры блоков (+0.5), поэтому и клетку
+		# проверяем по её центру — граница выделения совпадает с оверлеем.
+		return _is_point_in_polygon(Vector2(float(pos.x) + 0.5, float(pos.z) + 0.5), active.get("points", []))
+	if kind == "sphere":
+		var center: Vector3i = active.get("center", Vector3i.ZERO)
+		var radius: float = float(active.get("radius", 0.0))
+		var offset: Vector3 = Vector3(pos) - Vector3(center)
+		return offset.length_squared() <= radius * radius
+	if kind == "blocks":
+		var cells: Dictionary = active.get("cells", {})
+		return cells.has(pos)
 	return true
 
 ## Расширяет активное выделение на amount блоков в заданном направлении.
@@ -199,6 +327,10 @@ func expand_selection(amount: int, direction_name: String = "") -> bool:
 		var y_min: int = int(selection.get("y_min", 0))
 		var y_max: int = int(selection.get("y_max", 0))
 		if direction.y != 0:
+			if bool(selection.get("full_height", false)):
+				# Лассо было по всей высоте: вертикальное расширение
+				# превращает его в обычный конечный призм.
+				selection["full_height"] = false
 			if direction.y > 0:
 				y_max += amount
 			else:
@@ -232,6 +364,18 @@ func expand_selection(amount: int, direction_name: String = "") -> bool:
 			selection["points"] = points
 			selection_changed.emit()
 		return moved
+	if kind == "sphere":
+		var radius: float = float(selection.get("radius", 0.0)) + float(amount)
+		if radius <= 0.0:
+			clear_selection()
+			return true
+		selection["radius"] = radius
+		selection_changed.emit()
+		return true
+	if kind == "blocks":
+		# Для выделения по клеткам расширение не поддерживается:
+		# его форма задаётся алгоритмом magic select.
+		return false
 	return false
 
 ## Краткая информация о выделении для чата/консоли.
@@ -250,12 +394,75 @@ func get_selection_summary() -> String:
 		})
 	if kind == "poly":
 		var points: Array = get_polygon_points()
+		if bool(selection.get("full_height", false)):
+			return "Выделение-лассо: {n} точек, по всей высоте".format({
+				"n": points.size()
+			})
 		return "Выделение-полигон: {n} точек, Y {y0} .. {y1}".format({
 			"n": points.size(),
 			"y0": int(selection.get("y_min", 0)),
 			"y1": int(selection.get("y_max", 0))
 		})
+	if kind == "sphere":
+		return "Выделение-сфера: {c}, радиус {r}".format({
+			"c": str(selection.get("center", Vector3i.ZERO)),
+			"r": snappedf(float(selection.get("radius", 0.0)), 0.01)
+		})
+	if kind == "blocks":
+		var cells: Dictionary = selection.get("cells", {})
+		var mn: Vector3i = selection.get("min", Vector3i.ZERO)
+		var mx: Vector3i = selection.get("max", Vector3i.ZERO)
+		return "Выделение по блокам: {n} шт. ({mn} .. {mx})".format({
+			"n": cells.size(), "mn": str(mn), "mx": str(mx)
+		})
 	return "Выделение не задано"
+
+## Границы выделения в мировых координатах блоков.
+## Возвращает {"min": Vector3i, "max": Vector3i} или пустой словарь.
+## Если передан sel — используется он (снимок для RPC), иначе текущее выделение.
+func get_selection_bounds(sel: Dictionary = {}) -> Dictionary:
+	var active: Dictionary = selection if sel.is_empty() else sel
+	var kind: String = str(active.get("type", "none"))
+	if kind == "rect":
+		return {
+			"min": active.get("min", Vector3i.ZERO),
+			"max": active.get("max", Vector3i.ZERO),
+		}
+	if kind == "poly":
+		var points: Array = active.get("points", [])
+		if points.is_empty():
+			return {}
+		var min_pos: Vector3i = Vector3i(int(points[0].x), int(points[0].y), int(points[0].z))
+		var max_pos: Vector3i = min_pos
+		for point: Vector3i in points:
+			min_pos.x = mini(min_pos.x, point.x)
+			min_pos.z = mini(min_pos.z, point.z)
+			max_pos.x = maxi(max_pos.x, point.x)
+			max_pos.z = maxi(max_pos.z, point.z)
+		if bool(active.get("full_height", false)):
+			# Для лассо вертикальный диапазон не важен при записи, но границы
+			# нужны градиенту: берём окно вокруг нарисованного контура.
+			min_pos.y = mini(int(active.get("y_min", 0)), int(active.get("y_max", 0))) - 64
+			max_pos.y = maxi(int(active.get("y_min", 0)), int(active.get("y_max", 0))) + 64
+		else:
+			var y_min: int = mini(int(active.get("y_min", 0)), int(active.get("y_max", 0)))
+			var y_max: int = maxi(int(active.get("y_min", 0)), int(active.get("y_max", 0)))
+			min_pos.y = y_min
+			max_pos.y = y_max
+		return {"min": min_pos, "max": max_pos}
+	if kind == "sphere":
+		var center: Vector3i = active.get("center", Vector3i.ZERO)
+		var radius: int = int(ceil(float(active.get("radius", 0.0))))
+		return {
+			"min": center - Vector3i(radius, radius, radius),
+			"max": center + Vector3i(radius, radius, radius),
+		}
+	if kind == "blocks":
+		return {
+			"min": active.get("min", Vector3i.ZERO),
+			"max": active.get("max", Vector3i.ZERO),
+		}
+	return {}
 
 ## Преобразует имя направления в целочисленный вектор. Пустое имя — взгляд камеры.
 func _resolve_direction(direction_name: String) -> Vector3i:
@@ -351,6 +558,360 @@ func _is_point_on_segment(point: Vector2, a: Vector2, b: Vector2) -> bool:
 	return dot <= ab.length_squared() + 0.001
 
 # ============================================================
+#  ФИЛЬТРЫ И ШУМОВАЯ ПАЛИТРА (аналог Tool Masks / Noise Painter)
+# ============================================================
+
+## Приводит пустой id (незагруженный чанк) к "air".
+func _normalize_id(block_id: String) -> String:
+	if block_id == "":
+		return "air"
+	return block_id
+
+## Проверяет id по фильтру. Пустой фильтр = любой блок,
+## несколько id можно перечислить через запятую.
+func _matches_block_filter(actual: String, filter_text: String) -> bool:
+	var filter_value: String = filter_text.strip_edges()
+	if filter_value == "":
+		return true
+	for part: String in filter_value.split(","):
+		if actual == part.strip_edges():
+			return true
+	return false
+
+## Проверяет, проходит ли клетка фильтр (снимок edit_filter).
+## surface_op — инструмент сам работает по поверхности (sculpt/rock): тогда
+## «только поверхность» не проверяется, иначе он не смог бы строить вверх.
+func _passes_filter(pos: Vector3i, filter: Dictionary, surface_op: bool = false) -> bool:
+	if not bool(filter.get("enabled", false)):
+		return true
+
+	var self_filter: String = str(filter.get("self", "")).strip_edges()
+	if not _matches_block_filter(_normalize_id(_get_block_id_at(pos)), self_filter):
+		return false
+
+	var above_filter: String = str(filter.get("above", "")).strip_edges()
+	if not _matches_block_filter(
+			_normalize_id(_get_block_id_at(pos + Vector3i.UP)), above_filter):
+		return false
+
+	var below_filter: String = str(filter.get("below", "")).strip_edges()
+	if not _matches_block_filter(
+			_normalize_id(_get_block_id_at(pos + Vector3i.DOWN)), below_filter):
+		return false
+
+	var neighbor_filter: String = str(filter.get("neighbor", "")).strip_edges()
+	if neighbor_filter != "":
+		var found: bool = false
+		for direction: Vector3i in _neighbor_dirs:
+			if _matches_block_filter(
+					_normalize_id(_get_block_id_at(pos + direction)), neighbor_filter):
+				found = true
+				break
+		if not found:
+			return false
+
+	if bool(filter.get("surface_only", false)) and not surface_op:
+		# «Только поверхность»: пишем лишь в существующие блоки, у которых
+		# есть воздушный сосед. Воздух при этом не застраивается.
+		if _normalize_id(_get_block_id_at(pos)) == "air":
+			return false
+		var surface: bool = false
+		for direction: Vector3i in _neighbor_dirs:
+			if _normalize_id(_get_block_id_at(pos + direction)) == "air":
+				surface = true
+				break
+		if not surface:
+			return false
+
+	return true
+
+## То же, что _passes_filter, но с кешем чанков (для массового перебора).
+func _passes_filter_cached(pos: Vector3i, filter: Dictionary,
+		container: Node, chunk_cache: Dictionary, surface_op: bool = false) -> bool:
+	if not bool(filter.get("enabled", false)):
+		return true
+
+	var self_filter: String = str(filter.get("self", "")).strip_edges()
+	if not _matches_block_filter(
+			_get_block_id_cached(pos, container, chunk_cache), self_filter):
+		return false
+
+	var above_filter: String = str(filter.get("above", "")).strip_edges()
+	if not _matches_block_filter(
+			_get_block_id_cached(pos + Vector3i.UP, container, chunk_cache), above_filter):
+		return false
+
+	var below_filter: String = str(filter.get("below", "")).strip_edges()
+	if not _matches_block_filter(
+			_get_block_id_cached(pos + Vector3i.DOWN, container, chunk_cache), below_filter):
+		return false
+
+	var neighbor_filter: String = str(filter.get("neighbor", "")).strip_edges()
+	if neighbor_filter != "":
+		var found: bool = false
+		for direction: Vector3i in _neighbor_dirs:
+			if _matches_block_filter(
+					_get_block_id_cached(pos + direction, container, chunk_cache),
+					neighbor_filter):
+				found = true
+				break
+		if not found:
+			return false
+
+	if bool(filter.get("surface_only", false)) and not surface_op:
+		# «Только поверхность»: пишем лишь в существующие блоки, у которых
+		# есть воздушный сосед. Воздух при этом не застраивается.
+		if _get_block_id_cached(pos, container, chunk_cache) == "air":
+			return false
+		var surface: bool = false
+		for direction: Vector3i in _neighbor_dirs:
+			if _get_block_id_cached(pos + direction, container, chunk_cache) == "air":
+				surface = true
+				break
+		if not surface:
+			return false
+
+	return true
+
+## Выбирает id блока из шумовой палитры по координате.
+func _pick_palette_block(pos: Vector3i, palette: Dictionary, fallback: String) -> String:
+	var entries: Array = palette.get("blocks", [])
+	if entries.is_empty():
+		return fallback
+
+	var total: float = 0.0
+	for entry: Variant in entries:
+		if entry is Dictionary:
+			total += maxf(float((entry as Dictionary).get("weight", 1.0)), 0.0)
+	if total <= 0.0:
+		return fallback
+
+	var scale: float = maxf(float(palette.get("scale", 8.0)), 0.001)
+	var seed_value: int = int(palette.get("seed", 0))
+	var octaves: int = maxi(int(palette.get("octaves", 3)), 1)
+	var value: float = _fractal_noise(Vector3(pos) / scale, seed_value, octaves)
+
+	var threshold: float = value * total
+	var accumulated: float = 0.0
+	for entry: Variant in entries:
+		var dict: Dictionary = entry as Dictionary
+		var weight: float = maxf(float(dict.get("weight", 1.0)), 0.0)
+		accumulated += weight
+		if threshold <= accumulated:
+			return str(dict.get("id", fallback))
+
+	var last: Dictionary = entries[entries.size() - 1] as Dictionary
+	return str(last.get("id", fallback))
+
+## Строит превью шумовой палитры (вид сверху) по текущим настройкам.
+## Используется тот же выбор блока, что и при реальной записи, поэтому
+## картинка совпадает с тем, что появится в мире.
+func build_palette_preview(size: int = 64) -> Image:
+	var side: int = clampi(size, 1, 256)
+	var entries: Array = noise_palette.get("blocks", [])
+	var image: Image = Image.create(side, side, false, Image.FORMAT_RGBA8)
+	image.fill(Color(0.12, 0.12, 0.12, 1.0))
+	if entries.is_empty():
+		return image
+
+	var colors: Dictionary = {}
+	for i: int in entries.size():
+		var entry: Variant = entries[i]
+		if not (entry is Dictionary):
+			continue
+		var dict: Dictionary = entry as Dictionary
+		colors[str(dict.get("id", ""))] = _palette_preview_color(i)
+
+	for y: int in side:
+		for x: int in side:
+			var picked: String = _pick_palette_block(Vector3i(x, 0, y), noise_palette, "")
+			var color: Color = colors.get(picked, Color(0.3, 0.3, 0.3, 1.0))
+			image.set_pixel(x, y, color)
+	return image
+
+## Стабильный различимый цвет для блока палитры по его индексу.
+func _palette_preview_color(index: int) -> Color:
+	var hue: float = fmod(float(index) * 0.61803398875, 1.0)
+	return Color.from_hsv(hue, 0.65, 0.9, 1.0)
+
+## Фрактальный value-noise (несколько октав). Чистая функция, безопасна в потоке.
+func _fractal_noise(point: Vector3, seed_value: int, octaves: int) -> float:
+	var total: float = 0.0
+	var amplitude: float = 1.0
+	var frequency: float = 1.0
+	var norm: float = 0.0
+	for i: int in maxi(octaves, 1):
+		total += _value_noise(point * frequency, seed_value + i * 1013) * amplitude
+		norm += amplitude
+		amplitude *= 0.5
+		frequency *= 2.0
+	if norm <= 0.0:
+		return 0.5
+	return total / norm
+
+## Трилинейный value-noise по целочисленной решётке.
+func _value_noise(point: Vector3, seed_value: int) -> float:
+	var x0: int = floori(point.x)
+	var y0: int = floori(point.y)
+	var z0: int = floori(point.z)
+	var tx: float = _smooth_fraction(point.x - float(x0))
+	var ty: float = _smooth_fraction(point.y - float(y0))
+	var tz: float = _smooth_fraction(point.z - float(z0))
+
+	var c000: float = _hash_noise(x0, y0, z0, seed_value)
+	var c100: float = _hash_noise(x0 + 1, y0, z0, seed_value)
+	var c010: float = _hash_noise(x0, y0 + 1, z0, seed_value)
+	var c110: float = _hash_noise(x0 + 1, y0 + 1, z0, seed_value)
+	var c001: float = _hash_noise(x0, y0, z0 + 1, seed_value)
+	var c101: float = _hash_noise(x0 + 1, y0, z0 + 1, seed_value)
+	var c011: float = _hash_noise(x0, y0 + 1, z0 + 1, seed_value)
+	var c111: float = _hash_noise(x0 + 1, y0 + 1, z0 + 1, seed_value)
+
+	var x00: float = lerpf(c000, c100, tx)
+	var x10: float = lerpf(c010, c110, tx)
+	var x01: float = lerpf(c001, c101, tx)
+	var x11: float = lerpf(c011, c111, tx)
+	var y0_value: float = lerpf(x00, x10, ty)
+	var y1_value: float = lerpf(x01, x11, ty)
+	return lerpf(y0_value, y1_value, tz)
+
+func _smooth_fraction(value: float) -> float:
+	return value * value * (3.0 - 2.0 * value)
+
+## Детерминированный хеш целочисленной точки в [0, 1].
+func _hash_noise(x: int, y: int, z: int, seed_value: int) -> float:
+	var n: int = x * 374761393 + y * 668265263 + z * 1442695041 + seed_value * 2654435761
+	n = (n ^ (n >> 13)) * 1274126177
+	n = n ^ (n >> 16)
+	return float(n & 0xFFFF) / 65535.0
+
+# ============================================================
+#  MAGIC SELECT (связное выделение блоков)
+# ============================================================
+
+## Выделяет связные блоки от точки (аналог Magic Select из Axiom).
+## compare: "block" / "solid" / "any".
+## surface_only: только блоки, у которых есть воздушный сосед.
+## range_value: радиус перепрыгивания (1 = обычные 6 соседей).
+## Возвращает сводку о выделении или пустой словарь, если ничего не найдено.
+func select_magic(origin: Vector3i, compare: String = "block",
+		limit: int = 32768, surface_only: bool = false,
+		range_value: int = 1) -> Dictionary:
+	var start_id: String = _normalize_id(_get_block_id_at(origin))
+	if start_id == "air":
+		return {}
+
+	var mode_name: String = compare.strip_edges().to_lower()
+	if mode_name == "":
+		mode_name = "block"
+	if mode_name != "block" and mode_name != "solid" and mode_name != "any":
+		mode_name = "block"
+
+	var max_cells: int = clampi(limit, 1, 32768)
+	var reach: int = clampi(range_value, 1, 3)
+	var offsets: Array[Vector3i] = _magic_offsets(reach)
+
+	var container: Node = _get_chunks_container()
+	if container == null:
+		return {}
+
+	var cells: Dictionary = {}
+	var visited: Dictionary = {}
+	var queue: Array[Vector3i] = [origin]
+	var chunk_cache: Dictionary = {}
+
+	while not queue.is_empty() and cells.size() < max_cells:
+		var pos: Vector3i = queue.pop_back()
+		if visited.has(pos):
+			continue
+		visited[pos] = true
+		if not _magic_matches(pos, start_id, mode_name, surface_only, container, chunk_cache):
+			continue
+		cells[pos] = true
+		for direction: Vector3i in offsets:
+			var next: Vector3i = pos + direction
+			if not visited.has(next):
+				queue.append(next)
+
+	if cells.is_empty():
+		return {}
+
+	set_blocks_selection(cells)
+	return {
+		"count": cells.size(),
+		"min": selection.get("min", Vector3i.ZERO),
+		"max": selection.get("max", Vector3i.ZERO),
+	}
+
+## Смещения соседей для magic select. При reach = 1 — только 6 ортогональных.
+func _magic_offsets(reach: int) -> Array[Vector3i]:
+	var offsets: Array[Vector3i] = []
+	for ox: int in range(-reach, reach + 1):
+		for oy: int in range(-reach, reach + 1):
+			for oz: int in range(-reach, reach + 1):
+				if ox == 0 and oy == 0 and oz == 0:
+					continue
+				if reach == 1 and absi(ox) + absi(oy) + absi(oz) != 1:
+					continue
+				offsets.append(Vector3i(ox, oy, oz))
+	return offsets
+
+## Подходит ли клетка под режим magic select (с учётом фильтра).
+func _magic_matches(pos: Vector3i, start_id: String, mode_name: String,
+		surface_only: bool, container: Node, chunk_cache: Dictionary) -> bool:
+	var block_id: String = _get_block_id_cached(pos, container, chunk_cache)
+	if block_id == "air":
+		return false
+	if mode_name == "block" and block_id != start_id:
+		return false
+
+	if surface_only:
+		var surface: bool = false
+		for direction: Vector3i in _neighbor_dirs:
+			if _get_block_id_cached(pos + direction, container, chunk_cache) == "air":
+				surface = true
+				break
+		if not surface:
+			return false
+
+	if bool(edit_filter.get("enabled", false)):
+		if not _passes_filter_cached(pos, edit_filter, container, chunk_cache):
+			return false
+
+	return true
+
+## Быстрое чтение id блока через кеш чанков (для mass-перебора).
+func _get_block_id_cached(world_block: Vector3i, container: Node,
+		chunk_cache: Dictionary) -> String:
+	if container == null:
+		return "air"
+	if abs(world_block.x) > MAX_COORD or abs(world_block.y) > MAX_COORD or abs(world_block.z) > MAX_COORD:
+		return "air"
+
+	var cc: Vector3i = _chunk_coord_of(world_block, CHUNK_SIZE)
+	var chunk: Node
+	if chunk_cache.has(cc):
+		chunk = chunk_cache[cc]
+	else:
+		chunk = container.get_node_or_null(_chunk_name(cc))
+		chunk_cache[cc] = chunk
+	if chunk == null:
+		return "air"
+
+	var lx: int = world_block.x - cc.x * CHUNK_SIZE
+	var ly: int = world_block.y - cc.y * CHUNK_SIZE
+	var lz: int = world_block.z - cc.z * CHUNK_SIZE
+	if lx < 0 or ly < 0 or lz < 0 or lx >= CHUNK_SIZE or ly >= CHUNK_SIZE or lz >= CHUNK_SIZE:
+		return "air"
+
+	var data: Variant = chunk.blocks[lx][ly][lz]
+	if data == null:
+		return "air"
+	if typeof(data) == TYPE_DICTIONARY:
+		return _normalize_id(str(data.get("id", "")))
+	return _normalize_id(str(data))
+
+# ============================================================
 #  ПУБЛИЧНОЕ API (вызывается с клиента/сервера)
 # ============================================================
 
@@ -359,25 +920,40 @@ func _is_point_on_segment(point: Vector2, a: Vector2, b: Vector2) -> bool:
 ## block_id — id блока, rotation — поворот (для model-блоков; для обычных ZERO -> UP).
 func set_block(world_pos: Vector3i, block_id: String = "stone",
 		rotation: Vector3 = Vector3.ZERO) -> void:
-	_set_block_rpc.rpc(world_pos, block_id, rotation, get_selection_snapshot())
+	_set_block_rpc.rpc(world_pos, block_id, rotation, get_edit_snapshot())
 
 ## Заполненная или полая сфера. Отправляет один RPC на сервер.
 ## center — мировые координаты центра, radius — радиус в блоках,
 ## hollow — полая ли, thickness — толщина стенки в блоках.
 func sphere(center: Vector3, radius: float, block_id: String = "stone",
 		hollow: bool = false, thickness: int = 1, rotation: Vector3 = Vector3.ZERO) -> void:
-	_sphere_rpc.rpc(center, radius, block_id, hollow, thickness, rotation, get_selection_snapshot())
+	_sphere_rpc.rpc(center, radius, block_id, hollow, thickness, rotation, get_edit_snapshot())
+
+## Кисть: перекрашивает существующие блоки в сфере вокруг курсора
+## (аналог Brush из Axiom). Воздух не застраивается.
+## Вызывается на каждом новом блоке под курсором, пока зажата ПКМ.
+func brush(center: Vector3, radius: float, block_id: String = "stone") -> void:
+	_brush_rpc.rpc(center, radius, block_id, get_edit_snapshot())
+
+## Кисть с интерполяцией: за один кадр курсор может перескочить несколько
+## клеток, поэтому дорисовываем «капсулу» между прошлой и новой точкой.
+func brush_stroke(from_center: Vector3, to_center: Vector3, radius: float,
+		block_id: String = "stone") -> void:
+	if from_center.is_equal_approx(to_center):
+		brush(to_center, radius, block_id)
+		return
+	_brush_stroke_rpc.rpc(from_center, to_center, radius, block_id, get_edit_snapshot())
 
 ## Заполненный или полый вертикальный цилиндр (ось Y).
 ## center — центр нижнего основания, height — высота в блоках.
 func cylinder(center: Vector3, radius: float, height: int, block_id: String = "stone",
 		hollow: bool = false, thickness: int = 1, rotation: Vector3 = Vector3.ZERO) -> void:
-	_cylinder_rpc.rpc(center, radius, height, block_id, hollow, thickness, rotation, get_selection_snapshot())
+	_cylinder_rpc.rpc(center, radius, height, block_id, hollow, thickness, rotation, get_edit_snapshot())
 
 ## Заполненный или полый куб по двум противоположным углам (мировые координаты).
 func cube(point_a: Vector3, point_b: Vector3, block_id: String = "stone",
 		hollow: bool = false, thickness: int = 1, rotation: Vector3 = Vector3.ZERO) -> void:
-	_cube_rpc.rpc(point_a, point_b, block_id, hollow, thickness, rotation, get_selection_snapshot())
+	_cube_rpc.rpc(point_a, point_b, block_id, hollow, thickness, rotation, get_edit_snapshot())
 
 ## Куб по радиусу (X/Z) и высоте (Y).
 ## center — центр нижнего основания, radius — радиус в блоках, height — высота в блоках.
@@ -396,7 +972,761 @@ func cube_radius_height(center: Vector3, radius: float, height: int,
 ## strength — число проходов, radius_neighbors — радиус окна соседей (1 = 3x3x3).
 func smooth_cylinder(center: Vector3, radius: float, height: int,
 		strength: int = 1, radius_neighbors: int = 1) -> void:
-	_smooth_cylinder_rpc.rpc(center, radius, height, strength, radius_neighbors, get_selection_snapshot())
+	_smooth_cylinder_rpc.rpc(center, radius, height, strength, radius_neighbors, get_edit_snapshot())
+
+## Скульптинг-сварка (аналог Weld в Axiom).
+## Наращивает (или при invert срезает) массу вокруг точки клика по профилю
+## поверхности, поэтому работает с любой стороны блока, а не только вверх.
+## depth — высота наращивания в блоках, strength — мягкость/ширина массы.
+func sculpt(center: Vector3, radius: float, depth: int, strength: int,
+		invert: bool = false, normal: Vector3 = Vector3.UP) -> void:
+	var safe_radius: float = minf(radius, float(MAX_SCULPT_RADIUS))
+	var safe_depth: int = clampi(depth, 1, MAX_SCULPT_DEPTH)
+	if safe_radius < radius:
+		_emit_status("Радиус скульптинга ограничен %d блоками." % MAX_SCULPT_RADIUS)
+	if safe_depth < depth:
+		_emit_status("Высота скульптинга ограничена %d блоками." % MAX_SCULPT_DEPTH)
+	_sculpt_rpc.rpc(
+		center, safe_radius, safe_depth, strength, invert, normal, get_edit_snapshot()
+	)
+
+## Скальный/ландшафтный инструмент (аналог Rock).
+## Меняет высоту поверхности по фрактальному шуму и сглаживает результат.
+## amplitude — максимальное изменение высоты, scale — масштаб шума (больше = крупнее),
+## smoothing — число проходов сглаживания, seed_value — сид узора.
+func rock(center: Vector3, radius: float, amplitude: int, scale: float,
+		smoothing: int, seed_value: int, block_id: String = "stone") -> void:
+	_rock_rpc.rpc(center, radius, amplitude, scale, smoothing, seed_value, block_id, get_edit_snapshot())
+
+## Градиент по нескольким блокам (аналог Gradient Painter).
+## blocks — список id от начала к концу, mode — "plane"/"sphere",
+## interpolation — "linear"/"nearest"/"bezier".
+## Красит только существующие (не воздушные) блоки.
+func gradient(point_a: Vector3, point_b: Vector3, blocks: Array,
+		mode: String = "plane", interpolation: String = "linear") -> void:
+	_gradient_rpc.rpc(point_a, point_b, blocks, mode, interpolation, get_edit_snapshot())
+
+## Генерация ландшафта по фрактальному шуму (аналог Axiom Landscape).
+## Область — куб: radius в плоскости XZ, height по Y от центра вверх.
+## scale — масштаб шума, octaves — число октав, seed_value — сид.
+## only_air — заполнять только воздух, не разрушая постройки.
+func terrain(center: Vector3i, radius: int, height: int, scale: float,
+		octaves: int, seed_value: int, block_id: String = "stone",
+		only_air: bool = true) -> void:
+	_terrain_rpc.rpc(center, radius, height, scale, octaves, seed_value,
+		block_id, only_air, get_edit_snapshot())
+
+## Двигает выделение вместе с содержимым на offset блоков.
+## base_selection — исходное выделение (для предпросмотра в UI);
+## если пусто, берётся текущее.
+func move_selection(offset: Vector3i, base_selection: Dictionary = {}) -> void:
+	if offset == Vector3i.ZERO:
+		return
+	var source: Dictionary = base_selection if not base_selection.is_empty() else selection
+	if str(source.get("type", "none")) == "none":
+		return
+	_move_selection_rpc.rpc(offset, source.duplicate(true))
+
+## Сдвигает только рамку/точки выделения, не трогая блоки (предпросмотр).
+func preview_shift_selection(base_selection: Dictionary, offset: Vector3i) -> void:
+	if base_selection.is_empty():
+		return
+	selection = _shifted_selection(base_selection, offset)
+	selection_changed.emit()
+
+# ============================================================
+#  СХЕМЫ (сохранение/загрузка выделения)
+# ============================================================
+
+## Папка схем на сервере. На выделенном сервере — рядом с исполняемым
+## файлом (./saves/schems), иначе — в пользовательских данных.
+## Так же хранятся и сохранения игроков (см. SaveManager).
+func get_schem_dir() -> String:
+	if OS.has_feature("dedicated_server"):
+		return "./saves/schems"
+	return FileManager.get_file_path("saves/schems", false)
+
+## Сохраняет выделение в файл схемы на сервере. Клиент отправляет только
+## снимок выделения, блоки читает сервер — данные схемы не гоняются по сети.
+func save_schematic(name: String) -> void:
+	if not has_selection():
+		_emit_status("Сначала создайте выделение.")
+		return
+	var clean_name: String = _sanitize_schematic_name(name)
+	if clean_name == "":
+		_emit_status("Введите название схемы.")
+		return
+	var snapshot: Dictionary = get_selection_snapshot()
+	if multiplayer.is_server():
+		_save_schematic_on_server(clean_name, snapshot, multiplayer.get_unique_id())
+	else:
+		_schem_save_rpc.rpc_id(1, clean_name, snapshot)
+
+## Загружает схему по имени и вставляет её в origin (нижний угол схемы).
+## Сервер читает файл и пишет блоки, клиент получает готовое выделение-куб.
+func load_schematic(name: String, origin: Vector3i) -> void:
+	var clean_name: String = _sanitize_schematic_name(name)
+	if clean_name == "":
+		_emit_status("Введите название схемы.")
+		return
+	if multiplayer.is_server():
+		_load_schematic_on_server(clean_name, origin, multiplayer.get_unique_id())
+	else:
+		_schem_load_rpc.rpc_id(1, clean_name, origin)
+
+## Имена всех схем в папке сервера (без расширения), по алфавиту.
+func list_schematics() -> Array[String]:
+	var names: Array[String] = []
+	var dir: DirAccess = DirAccess.open(get_schem_dir())
+	if dir == null:
+		return names
+	dir.list_dir_begin()
+	var file_name: String = dir.get_next()
+	while file_name != "":
+		if not dir.current_is_dir() and file_name.to_lower().ends_with(SCHEM_EXTENSION):
+			names.append(file_name.get_basename())
+		file_name = dir.get_next()
+	dir.list_dir_end()
+	names.sort()
+	return names
+
+## Точка вставки схемы на клиенте: грань блока под курсором, иначе ноги игрока.
+func get_schematic_origin() -> Vector3i:
+	var player: Node3D = _get_local_player()
+	if player == null:
+		return Vector3i.ZERO
+	if player.has_method("_get_select_block_pos"):
+		var hit_value: Variant = player._get_select_block_pos()
+		if hit_value != null:
+			var hit: Vector3i = Vector3i(hit_value)
+			if player.has_method("_get_select_block_normal"):
+				var normal_value: Variant = player._get_select_block_normal()
+				if normal_value is Vector3:
+					return hit + Vector3i(Vector3(normal_value))
+			return hit + Vector3i.UP
+	var pos: Vector3 = player.global_position
+	return Vector3i(roundi(pos.x), floori(pos.y), roundi(pos.z))
+
+# ============================================================
+#  ПОВОРОТ И ОТРАЖЕНИЕ ВЫДЕЛЕНИЯ
+# ============================================================
+
+## Поворачивает содержимое выделения на 90°/-90° вокруг вертикальной оси Y.
+## Поворот выполняется внутри прямоугольника выделения, новый размер по X/Z
+## меняется местами; выделение остаётся кубом с тем же нижним углом.
+func rotate_selection(quarter_turns: int) -> void:
+	if not has_selection():
+		_emit_status("Сначала создайте выделение.")
+		return
+	var turns: int = 1 if quarter_turns >= 0 else -1
+	var snapshot: Dictionary = get_selection_snapshot()
+	if multiplayer.is_server():
+		_apply_selection_transform_on_server(
+			"rotate", turns, snapshot, multiplayer.get_unique_id()
+		)
+	else:
+		_selection_transform_rpc.rpc_id(1, "rotate", turns, snapshot)
+
+## Отражение содержимого выделения. axis: 0 = X, 1 = Y, 2 = Z.
+func mirror_selection(axis: int) -> void:
+	if not has_selection():
+		_emit_status("Сначала создайте выделение.")
+		return
+	if axis < 0 or axis > 2:
+		return
+	var snapshot: Dictionary = get_selection_snapshot()
+	if multiplayer.is_server():
+		_apply_selection_transform_on_server(
+			"mirror", axis, snapshot, multiplayer.get_unique_id()
+		)
+	else:
+		_selection_transform_rpc.rpc_id(1, "mirror", axis, snapshot)
+
+
+# ============================================================
+#  ОТМЕНА / ПОВТОР (Ctrl+Z / Ctrl+Y)
+# ============================================================
+
+## Отменяет последний шаг редактирования. На клиенте запрос уходит серверу,
+## сервер применяет обратные операции у всех.
+func undo() -> void:
+	if multiplayer.is_server():
+		_perform_undo()
+	else:
+		_undo_rpc.rpc_id(1)
+
+## Повторяет отменённый шаг.
+func redo() -> void:
+	if multiplayer.is_server():
+		_perform_redo()
+	else:
+		_redo_rpc.rpc_id(1)
+
+## Очищает историю (например, при загрузке другого мира).
+func clear_history() -> void:
+	_undo_stack.clear()
+	_redo_stack.clear()
+
+func _perform_undo() -> void:
+	if not multiplayer.is_server() or _undo_stack.is_empty():
+		return
+	var step: Dictionary = _undo_stack.pop_back()
+	_redo_stack.append(step)
+	_apply_history_rpc.rpc(step.get("undo", []))
+
+func _perform_redo() -> void:
+	if not multiplayer.is_server() or _redo_stack.is_empty():
+		return
+	var step: Dictionary = _redo_stack.pop_back()
+	_undo_stack.append(step)
+	_apply_history_rpc.rpc(step.get("redo", []))
+
+@rpc("any_peer", "call_local", "reliable")
+func _undo_rpc() -> void:
+	if multiplayer.is_server():
+		_perform_undo()
+
+@rpc("any_peer", "call_local", "reliable")
+func _redo_rpc() -> void:
+	if multiplayer.is_server():
+		_perform_redo()
+
+## Применяет готовые обратные операции на всех пирах. Флаг history в снимке
+## запрещает записывать это применение в историю (иначе отмена отмены).
+@rpc("any_peer", "call_local", "reliable")
+func _apply_history_rpc(ops: Array) -> void:
+	if ops.is_empty():
+		return
+	_dispatch(_ops_passthrough.bind(ops), {
+		"selection": {"type": "none"},
+		"filter": {},
+		"palette": {},
+		"history": true,
+	})
+
+## Возвращает операции без изменений (для применения истории в потоке).
+func _ops_passthrough(ops: Array) -> Array:
+	return ops
+
+## Копия выделения, сдвинутая на offset блоков (для предпросмотра и переноса).
+func _shifted_selection(base: Dictionary, offset: Vector3i) -> Dictionary:
+	var shifted: Dictionary = base.duplicate(true)
+	match str(base.get("type", "none")):
+		"rect":
+			shifted["min"] = Vector3i(base.get("min", Vector3i.ZERO)) + offset
+			shifted["max"] = Vector3i(base.get("max", Vector3i.ZERO)) + offset
+		"poly":
+			var points: Array = []
+			for point: Variant in base.get("points", []):
+				points.append(Vector3i(point) + offset)
+			shifted["points"] = points
+			shifted["y_min"] = int(base.get("y_min", 0)) + offset.y
+			shifted["y_max"] = int(base.get("y_max", 0)) + offset.y
+		"sphere":
+			shifted["center"] = Vector3i(base.get("center", Vector3i.ZERO)) + offset
+		"blocks":
+			var cells: Dictionary = {}
+			var source_cells: Dictionary = base.get("cells", {})
+			for cell: Variant in source_cells.keys():
+				cells[Vector3i(cell) + offset] = source_cells[cell]
+			shifted["cells"] = cells
+			shifted["min"] = Vector3i(base.get("min", Vector3i.ZERO)) + offset
+			shifted["max"] = Vector3i(base.get("max", Vector3i.ZERO)) + offset
+	return shifted
+
+## Перечисляет клетки выделения в мировых координатах. Слишком большие
+## области не перечисляются (предохранитель от зависания).
+func _selection_cells(sel: Dictionary) -> Array:
+	var cells: Array = []
+	var kind: String = str(sel.get("type", "none"))
+	if kind == "blocks":
+		for cell: Variant in (sel.get("cells", {}) as Dictionary).keys():
+			cells.append(Vector3i(cell))
+		return cells
+	if kind == "none":
+		return cells
+
+	var bounds: Dictionary = get_selection_bounds(sel)
+	if bounds.is_empty():
+		return cells
+	var min_pos: Vector3i = bounds.get("min", Vector3i.ZERO)
+	var max_pos: Vector3i = bounds.get("max", Vector3i.ZERO)
+	var size: Vector3i = max_pos - min_pos + Vector3i.ONE
+	if size.x <= 0 or size.y <= 0 or size.z <= 0:
+		return cells
+	if int(size.x) * int(size.y) * int(size.z) > MAX_MOVE_BLOCKS * 2:
+		push_warning("world_edit.move: selection too large, abort")
+		return cells
+
+	var center: Vector3i = sel.get("center", Vector3i.ZERO)
+	var radius: float = float(sel.get("radius", 0.0))
+	var radius2: float = radius * radius
+	for x: int in range(min_pos.x, max_pos.x + 1):
+		for y: int in range(min_pos.y, max_pos.y + 1):
+			for z: int in range(min_pos.z, max_pos.z + 1):
+				var block_pos: Vector3i = Vector3i(x, y, z)
+				if kind == "sphere":
+					var offset: Vector3 = Vector3(block_pos) - Vector3(center)
+					if offset.length_squared() > radius2:
+						continue
+				elif kind == "poly":
+					# Лассо: переносим только блоки внутри контура, а не весь
+					# прямоугольник его границ.
+					if not is_pos_in_selection(block_pos, sel):
+						continue
+				cells.append(block_pos)
+	return cells
+
+## Переносит содержимое выделения на offset блоков: читает блоки источника,
+## очищает источник и записывает их в новые координаты. На сервере пишет
+## шаг в историю, чтобы перенос отменялся через Ctrl+Z. Фильтры блоков сюда
+## не применяются: переносятся уже существующие блоки, а не ставится новый тип.
+func _apply_selection_move(offset: Vector3i, source: Dictionary) -> void:
+	if offset == Vector3i.ZERO:
+		return
+	var cells: Array = _selection_cells(source)
+	if cells.is_empty():
+		return
+
+	var moved: Dictionary = {}
+	for pos: Vector3i in cells:
+		var block_id: String = _normalize_id(_get_block_id_at(pos))
+		if block_id == "air":
+			continue
+		moved[pos] = {"id": block_id, "rot": _get_block_rotation_at(pos)}
+	if moved.is_empty():
+		# Пустая область: двигаем только рамку, блоков для переноса нет.
+		selection = _shifted_selection(source, offset)
+		selection_changed.emit()
+		return
+
+	# Куда встанет каждый блок.
+	var destination: Dictionary = {}
+	for pos: Vector3i in moved.keys():
+		destination[pos + offset] = moved[pos]
+
+	# Старое состояние всех затронутых клеток — до любых записей.
+	var previous: Dictionary = {}
+	for pos: Vector3i in moved.keys():
+		if not previous.has(pos):
+			previous[pos] = {"id": _normalize_id(_get_block_id_at(pos)), "rot": _get_block_rotation_at(pos)}
+	for pos: Vector3i in destination.keys():
+		if not previous.has(pos):
+			previous[pos] = {"id": _normalize_id(_get_block_id_at(pos)), "rot": _get_block_rotation_at(pos)}
+
+	var record_history: bool = multiplayer.is_server() and previous.size() <= MAX_HISTORY_BLOCKS
+	var cache: Dictionary = {}
+	var written: Dictionary = {}
+
+	# Сначала очищаем источник (кроме клеток, которые сразу получат блок).
+	for pos: Vector3i in moved.keys():
+		if destination.has(pos):
+			continue
+		_set_block_world(cache, pos, "air", Vector3.UP)
+		written[pos] = {"id": "air", "rot": Vector3.UP}
+	# Затем ставим перенесённые блоки в новые координаты.
+	for pos: Vector3i in destination.keys():
+		var data: Dictionary = destination[pos]
+		var rotation: Vector3 = Vector3(data.get("rot", Vector3.UP))
+		_set_block_world(cache, pos, str(data.get("id", "air")), rotation)
+		written[pos] = {"id": str(data.get("id", "air")), "rot": rotation}
+
+	if not multiplayer.is_server():
+		_rebuild_all(cache)
+	if record_history:
+		_record_history_step(previous, written)
+
+	# Рамка/точки едут вместе с содержимым.
+	selection = _shifted_selection(source, offset)
+	selection_changed.emit()
+
+# ============================================================
+#  СХЕМЫ И ПРЕОБРАЗОВАНИЯ (сервер)
+# ============================================================
+
+## Собирает непустые блоки выделения в словарь pos -> {"id", "rot"}.
+## Возвращает {"ok", "message", "min", "max", "blocks"}.
+func _collect_selection_blocks(source: Dictionary) -> Dictionary:
+	if str(source.get("type", "none")) == "none":
+		return {"ok": false, "message": "Сначала создайте выделение."}
+	var cells: Array = _selection_cells(source)
+	if cells.is_empty():
+		return {"ok": false, "message": "Выделение пустое или слишком большое."}
+
+	var blocks: Dictionary = {}
+	var min_pos: Vector3i = Vector3i(2_147_483_647, 2_147_483_647, 2_147_483_647)
+	var max_pos: Vector3i = Vector3i(-2_147_483_648, -2_147_483_648, -2_147_483_648)
+	for pos: Vector3i in cells:
+		var block_id: String = _normalize_id(_get_block_id_at(pos))
+		if block_id == "air":
+			continue
+		if blocks.size() >= MAX_SCHEM_BLOCKS:
+			return {
+				"ok": false,
+				"message": "В выделении слишком много блоков (макс. %d)." % MAX_SCHEM_BLOCKS,
+			}
+		blocks[pos] = {"id": block_id, "rot": _get_block_rotation_at(pos)}
+		min_pos.x = mini(min_pos.x, pos.x)
+		min_pos.y = mini(min_pos.y, pos.y)
+		min_pos.z = mini(min_pos.z, pos.z)
+		max_pos.x = maxi(max_pos.x, pos.x)
+		max_pos.y = maxi(max_pos.y, pos.y)
+		max_pos.z = maxi(max_pos.z, pos.z)
+
+	if blocks.is_empty():
+		return {"ok": false, "message": "В выделении нет блоков."}
+	return {
+		"ok": true,
+		"message": "",
+		"min": min_pos,
+		"max": max_pos,
+		"blocks": blocks,
+	}
+
+## Сохраняет выделение в JSON-схему на сервере.
+func _save_schematic_on_server(name: String, source: Dictionary, requester: int) -> void:
+	var collected: Dictionary = _collect_selection_blocks(source)
+	if not bool(collected.get("ok", false)):
+		_finish_world_edit_request(
+			requester, false, str(collected.get("message", "Не удалось сохранить схему.")), {}
+		)
+		return
+
+	var blocks: Dictionary = collected.get("blocks", {})
+	var min_pos: Vector3i = Vector3i(collected.get("min", Vector3i.ZERO))
+	var max_pos: Vector3i = Vector3i(collected.get("max", Vector3i.ZERO))
+	var size: Vector3i = max_pos - min_pos + Vector3i.ONE
+	var relative: Array = []
+	for pos: Vector3i in blocks.keys():
+		var data: Dictionary = blocks[pos]
+		var rotation: Vector3 = Vector3(data.get("rot", Vector3.UP))
+		relative.append({
+			"p": [pos.x - min_pos.x, pos.y - min_pos.y, pos.z - min_pos.z],
+			"id": str(data.get("id", "air")),
+			"r": [rotation.x, rotation.y, rotation.z],
+		})
+	var payload: Dictionary = {
+		"version": 1,
+		"name": name,
+		"size": [size.x, size.y, size.z],
+		"blocks": relative,
+	}
+	var path: String = get_schem_dir().path_join(name + SCHEM_EXTENSION)
+	if not _write_schematic_file(path, payload):
+		_finish_world_edit_request(
+			requester, false, "Не удалось записать файл схемы на сервере.", {}
+		)
+		return
+	_finish_world_edit_request(
+		requester,
+		true,
+		"Схема «%s» сохранена на сервере: %d блоков, %d×%d×%d. Папка: %s" % [
+			name, relative.size(), size.x, size.y, size.z, get_schem_dir(),
+		],
+		{}
+	)
+
+## Пишет JSON-схему в файл, создавая папку при необходимости.
+func _write_schematic_file(path: String, payload: Dictionary) -> bool:
+	var dir_path: String = get_schem_dir()
+	if DirAccess.make_dir_recursive_absolute(dir_path) != OK:
+		if not DirAccess.dir_exists_absolute(dir_path):
+			return false
+	var file: FileAccess = FileAccess.open(path, FileAccess.WRITE)
+	if file == null:
+		return false
+	file.store_string(JSON.stringify(payload, "\t"))
+	file.close()
+	return true
+
+## Загружает схему из файла сервера, ставит блоки в origin и возвращает
+## клиенту готовое выделение-куб.
+func _load_schematic_on_server(name: String, origin: Vector3i, requester: int) -> void:
+	var path: String = get_schem_dir().path_join(name + SCHEM_EXTENSION)
+	if not FileAccess.file_exists(path):
+		_finish_world_edit_request(
+			requester, false, "Схема «%s» не найдена." % name, {}
+		)
+		return
+	var file: FileAccess = FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		_finish_world_edit_request(
+			requester, false, "Не удалось открыть схему «%s»." % name, {}
+		)
+		return
+	var text: String = file.get_as_text()
+	file.close()
+	var parsed: Variant = JSON.parse_string(text)
+	if not (parsed is Dictionary):
+		_finish_world_edit_request(
+			requester, false, "Файл схемы «%s» повреждён." % name, {}
+		)
+		return
+
+	var payload: Dictionary = parsed
+	var entries_value: Variant = payload.get("blocks", [])
+	if not (entries_value is Array):
+		_finish_world_edit_request(
+			requester, false, "В схеме «%s» нет списка блоков." % name, {}
+		)
+		return
+	var entries: Array = entries_value
+	if entries.is_empty():
+		_finish_world_edit_request(
+			requester, false, "Схема «%s» пустая." % name, {}
+		)
+		return
+	if entries.size() > MAX_SCHEM_BLOCKS:
+		_finish_world_edit_request(
+			requester, false, "Схема «%s» слишком большая (макс. %d блоков)." % [name, MAX_SCHEM_BLOCKS], {}
+		)
+		return
+
+	var blocks: Dictionary = {}
+	var min_pos: Vector3i = Vector3i(2_147_483_647, 2_147_483_647, 2_147_483_647)
+	var max_pos: Vector3i = Vector3i(-2_147_483_648, -2_147_483_648, -2_147_483_648)
+	for entry_value: Variant in entries:
+		if not (entry_value is Dictionary):
+			continue
+		var entry: Dictionary = entry_value
+		var position_value: Variant = entry.get("p", [])
+		if not (position_value is Array) or (position_value as Array).size() < 3:
+			continue
+		var position: Array = position_value
+		var block_id: String = _normalize_id(str(entry.get("id", "")))
+		if block_id == "air" or not BlockRegistry.blocks.has(block_id):
+			continue
+		var rotation: Vector3 = Vector3.UP
+		var rotation_value: Variant = entry.get("r", [])
+		if rotation_value is Array and (rotation_value as Array).size() >= 3:
+			var rotation_array: Array = rotation_value
+			rotation = Vector3(
+				float(rotation_array[0]),
+				float(rotation_array[1]),
+				float(rotation_array[2])
+			)
+		var world_pos: Vector3i = origin + Vector3i(
+			int(position[0]), int(position[1]), int(position[2])
+		)
+		blocks[world_pos] = {"id": block_id, "rot": rotation}
+		min_pos.x = mini(min_pos.x, world_pos.x)
+		min_pos.y = mini(min_pos.y, world_pos.y)
+		min_pos.z = mini(min_pos.z, world_pos.z)
+		max_pos.x = maxi(max_pos.x, world_pos.x)
+		max_pos.y = maxi(max_pos.y, world_pos.y)
+		max_pos.z = maxi(max_pos.z, world_pos.z)
+
+	if blocks.is_empty():
+		_finish_world_edit_request(
+			requester, false, "В схеме «%s» нет допустимых блоков." % name, {}
+		)
+		return
+
+	var previous: Dictionary = {}
+	for pos: Vector3i in blocks.keys():
+		previous[pos] = {
+			"id": _normalize_id(_get_block_id_at(pos)),
+			"rot": _get_block_rotation_at(pos),
+		}
+	var record_history: bool = previous.size() <= MAX_HISTORY_BLOCKS
+	var cache: Dictionary = {}
+	var written: Dictionary = {}
+	for pos: Vector3i in blocks.keys():
+		var data: Dictionary = blocks[pos]
+		var rotation: Vector3 = Vector3(data.get("rot", Vector3.UP))
+		var block_id: String = str(data.get("id", "air"))
+		_set_block_world(cache, pos, block_id, rotation)
+		written[pos] = {"id": block_id, "rot": rotation}
+	_rebuild_all(cache)
+	if record_history:
+		_record_history_step(previous, written)
+
+	var new_selection: Dictionary = {"type": "rect", "min": min_pos, "max": max_pos}
+	_finish_world_edit_request(
+		requester,
+		true,
+		"Схема «%s» загружена: %d блоков." % [name, blocks.size()],
+		new_selection
+	)
+
+## Поворот/отражение: сервер читает блоки, применяет преобразование,
+## пишет историю и возвращает инициатору новое выделение.
+func _apply_selection_transform_on_server(action: String, param: int,
+		source: Dictionary, requester: int) -> void:
+	var collected: Dictionary = _collect_selection_blocks(source)
+	if not bool(collected.get("ok", false)):
+		_finish_world_edit_request(
+			requester, false, str(collected.get("message", "Не удалось изменить выделение.")), {}
+		)
+		return
+
+	var blocks: Dictionary = collected.get("blocks", {})
+	var min_pos: Vector3i = Vector3i(collected.get("min", Vector3i.ZERO))
+	var max_pos: Vector3i = Vector3i(collected.get("max", Vector3i.ZERO))
+	# Поворот/отражение считаем в границах самого выделения, а не в тесных
+	# границах непустых блоков: иначе разреженная постройка «сжималась» бы
+	# и поворот шёл вокруг её собственного центра, а не вокруг выделения.
+	var bounds: Dictionary = get_selection_bounds(source)
+	if not bounds.is_empty():
+		min_pos = Vector3i(bounds.get("min", min_pos))
+		max_pos = Vector3i(bounds.get("max", max_pos))
+		# У лассо-«драпировки» границы по Y намеренно раздуты; для
+		# преобразования берём реальный диапазон блоков.
+		if str(source.get("type", "")) == "poly" and bool(source.get("full_height", false)):
+			var tight_min: Vector3i = Vector3i(collected.get("min", min_pos))
+			var tight_max: Vector3i = Vector3i(collected.get("max", max_pos))
+			min_pos.y = tight_min.y
+			max_pos.y = tight_max.y
+	var size: Vector3i = max_pos - min_pos + Vector3i.ONE
+
+	var destination: Dictionary = {}
+	for pos: Vector3i in blocks.keys():
+		var data: Dictionary = blocks[pos]
+		var dest: Vector3i = _transform_position(pos, action, param, min_pos, size)
+		var rotation: Vector3 = _transform_rotation(
+			Vector3(data.get("rot", Vector3.UP)), action, param
+		)
+		destination[dest] = {"id": str(data.get("id", "air")), "rot": rotation}
+
+	var previous: Dictionary = {}
+	for pos: Vector3i in blocks.keys():
+		if not previous.has(pos):
+			previous[pos] = {
+				"id": _normalize_id(_get_block_id_at(pos)),
+				"rot": _get_block_rotation_at(pos),
+			}
+	for pos: Vector3i in destination.keys():
+		if not previous.has(pos):
+			previous[pos] = {
+				"id": _normalize_id(_get_block_id_at(pos)),
+				"rot": _get_block_rotation_at(pos),
+			}
+
+	var record_history: bool = previous.size() <= MAX_HISTORY_BLOCKS
+	var cache: Dictionary = {}
+	var written: Dictionary = {}
+	for pos: Vector3i in blocks.keys():
+		if destination.has(pos):
+			continue
+		_set_block_world(cache, pos, "air", Vector3.UP)
+		written[pos] = {"id": "air", "rot": Vector3.UP}
+	for pos: Vector3i in destination.keys():
+		var data: Dictionary = destination[pos]
+		var rotation: Vector3 = Vector3(data.get("rot", Vector3.UP))
+		var block_id: String = str(data.get("id", "air"))
+		_set_block_world(cache, pos, block_id, rotation)
+		written[pos] = {"id": block_id, "rot": rotation}
+	_rebuild_all(cache)
+	if record_history:
+		_record_history_step(previous, written)
+
+	var new_selection: Dictionary = {"type": "rect", "min": min_pos, "max": max_pos}
+	var message: String
+	if action == "rotate":
+		new_selection["max"] = min_pos + Vector3i(size.z - 1, size.y - 1, size.x - 1)
+		message = "Выделение повернуто на %+d° вокруг оси Y." % (90 if param > 0 else -90)
+	else:
+		var axis_name: String = "X"
+		if param == 1:
+			axis_name = "Y"
+		elif param == 2:
+			axis_name = "Z"
+		message = "Выделение отражено по оси %s." % axis_name
+	_finish_world_edit_request(requester, true, message, new_selection)
+
+## Координата блока после поворота/отражения внутри прямоугольника выделения.
+func _transform_position(pos: Vector3i, action: String, param: int,
+		min_pos: Vector3i, size: Vector3i) -> Vector3i:
+	var rel: Vector3i = pos - min_pos
+	if action == "rotate":
+		if param > 0:
+			return min_pos + Vector3i(rel.z, rel.y, size.x - 1 - rel.x)
+		return min_pos + Vector3i(size.z - 1 - rel.z, rel.y, rel.x)
+	if action == "mirror":
+		if param == 0:
+			rel.x = size.x - 1 - rel.x
+		elif param == 1:
+			rel.y = size.y - 1 - rel.y
+		else:
+			rel.z = size.z - 1 - rel.z
+		return min_pos + rel
+	return pos
+
+## Поворот/отражение ориентации блока (нормали или поворота model-блока).
+func _transform_rotation(rotation: Vector3, action: String, param: int) -> Vector3:
+	if rotation.length_squared() < 0.01:
+		return rotation
+	var result: Vector3 = rotation
+	if action == "rotate":
+		if param > 0:
+			result = Vector3(rotation.z, rotation.y, -rotation.x)
+		else:
+			result = Vector3(-rotation.z, rotation.y, rotation.x)
+	elif action == "mirror":
+		if param == 0:
+			result.x = -result.x
+		elif param == 1:
+			result.y = -result.y
+		else:
+			result.z = -result.z
+	return Vector3(_vector_to_cardinal(result))
+
+## Отправляет результат операции инициатору: локально или RPC.
+func _finish_world_edit_request(requester: int, ok: bool, message: String,
+		new_selection: Dictionary) -> void:
+	if requester == multiplayer.get_unique_id():
+		if not new_selection.is_empty():
+			selection = new_selection.duplicate(true)
+			selection_changed.emit()
+		_emit_status(message)
+		ChatManager._message(message)
+	else:
+		_schem_result_rpc.rpc_id(requester, ok, message, new_selection)
+
+## Сообщение в интерфейс WorldEdit.
+func _emit_status(text: String) -> void:
+	status_message.emit(text)
+
+## Приводит имя схемы к безопасному имени файла (без пути и расширения).
+func _sanitize_schematic_name(name: String) -> String:
+	var clean: String = name.strip_edges()
+	if clean.to_lower().ends_with(SCHEM_EXTENSION):
+		clean = clean.substr(0, clean.length() - SCHEM_EXTENSION.length()).strip_edges()
+	for ch: String in ["/", "\\", ":", "*", "?", "\"", "<", ">", "|"]:
+		clean = clean.replace(ch, "_")
+	clean = clean.replace("..", "_").strip_edges()
+	clean = clean.trim_suffix(".")
+	if clean.length() > 80:
+		clean = clean.substr(0, 80).strip_edges()
+	if clean == "" or clean == ".":
+		return ""
+	return clean
+
+## Результат операции со схемой/преобразованием на клиенте.
+@rpc("authority", "reliable")
+func _schem_result_rpc(ok: bool, message: String, new_selection: Dictionary) -> void:
+	if not ok and message.is_empty():
+		message = "Не удалось выполнить операцию."
+	if not new_selection.is_empty():
+		selection = new_selection.duplicate(true)
+		selection_changed.emit()
+	_emit_status(message)
+	ChatManager._message(message)
+
+## Ctrl+Z — отмена, Ctrl+Y — повтор. Не перехватываем, если фокус в поле
+## ввода: тогда событие до нас не доходит.
+func _unhandled_input(event: InputEvent) -> void:
+	var key: InputEventKey = event as InputEventKey
+	if key == null:
+		return
+	if not key.pressed or key.echo or not key.ctrl_pressed:
+		return
+	if key.keycode == KEY_Z or key.physical_keycode == KEY_Z:
+		undo()
+		get_viewport().set_input_as_handled()
+	elif key.keycode == KEY_Y or key.physical_keycode == KEY_Y:
+		redo()
+		get_viewport().set_input_as_handled()
 
 # ============================================================
 #  RPC-обёртки (сервер выполняет)
@@ -416,6 +1746,28 @@ func _sphere_rpc(center: Vector3, radius: float, block_id: String,
 		hollow: bool, thickness: int, rotation: Vector3, sel: Dictionary) -> void:
 	_dispatch(_ops_sphere.bind(center, radius, block_id, hollow, thickness, rotation), sel)
 
+## RPC кисти. Пишет только существующие блоки (solid_only), воздух не трогает.
+@rpc("any_peer", "call_local", "reliable")
+func _brush_rpc(center: Vector3, radius: float, block_id: String,
+		sel: Dictionary) -> void:
+	if radius <= 0.0:
+		return
+	if radius > float(MAX_BRUSH_RADIUS):
+		push_warning("world_edit.brush: radius too large (%d), abort" % int(radius))
+		return
+	_dispatch(_ops_brush_sphere.bind(center, radius, block_id), sel)
+
+## RPC кисти с интерполяцией между двумя точками за кадр.
+@rpc("any_peer", "call_local", "reliable")
+func _brush_stroke_rpc(from_center: Vector3, to_center: Vector3, radius: float,
+		block_id: String, sel: Dictionary) -> void:
+	if radius <= 0.0:
+		return
+	if radius > float(MAX_BRUSH_RADIUS):
+		push_warning("world_edit.brush_stroke: radius too large (%d), abort" % int(radius))
+		return
+	_dispatch(_ops_brush_stroke.bind(from_center, to_center, radius, block_id), sel)
+
 ## RPC цилиндра. Расчёт идёт в потоке.
 @rpc("any_peer", "call_local", "reliable")
 func _cylinder_rpc(center: Vector3, radius: float, height: int, block_id: String,
@@ -434,6 +1786,71 @@ func _smooth_cylinder_rpc(center: Vector3, radius: float, height: int,
 		strength: int, radius_neighbors: int, sel: Dictionary) -> void:
 	_prepare_smooth(center, radius, height, strength, radius_neighbors, sel)
 
+## RPC скульптинга. Поверхность собирается в главном потоке, расчёт — в потоке.
+@rpc("any_peer", "call_local", "reliable")
+func _sculpt_rpc(center: Vector3, radius: float, depth: int, strength: int,
+		invert: bool, normal: Vector3, sel: Dictionary) -> void:
+	_prepare_sculpt(center, radius, depth, strength, invert, normal, sel)
+
+## RPC скального инструмента.
+@rpc("any_peer", "call_local", "reliable")
+func _rock_rpc(center: Vector3, radius: float, amplitude: int, scale: float,
+		smoothing: int, seed_value: int, block_id: String, sel: Dictionary) -> void:
+	_prepare_rock(center, radius, amplitude, scale, smoothing, seed_value, block_id, sel)
+
+## RPC градиента.
+@rpc("any_peer", "call_local", "reliable")
+func _gradient_rpc(point_a: Vector3, point_b: Vector3, blocks: Array,
+		mode: String, interpolation: String, sel: Dictionary) -> void:
+	_prepare_gradient(point_a, point_b, blocks, mode, interpolation, sel)
+
+## RPC генерации ландшафта. Расчёт идёт в потоке.
+@rpc("any_peer", "call_local", "reliable")
+func _terrain_rpc(center: Vector3i, radius: int, height: int, scale: float,
+		octaves: int, seed_value: int, block_id: String, only_air: bool,
+		sel: Dictionary) -> void:
+	_dispatch(
+		_ops_terrain.bind(center, radius, height, scale, octaves, seed_value,
+			block_id, only_air),
+		sel
+	)
+
+## RPC перемещения выделения. Каждый пир считает перенос по своему снимку
+## чанков (данные синхронизированы), сервер при этом пишет историю.
+@rpc("any_peer", "call_local", "reliable")
+func _move_selection_rpc(offset: Vector3i, sel: Dictionary) -> void:
+	_apply_selection_move(offset, sel)
+
+## RPC сохранения схемы. Снимок выделения маленький, блоки читает сервер.
+@rpc("any_peer", "reliable")
+func _schem_save_rpc(name: String, source: Dictionary) -> void:
+	if not multiplayer.is_server():
+		return
+	var requester: int = multiplayer.get_remote_sender_id()
+	if requester == 0:
+		requester = multiplayer.get_unique_id()
+	_save_schematic_on_server(name, source, requester)
+
+## RPC загрузки схемы: сервер читает файл и ставит блоки.
+@rpc("any_peer", "reliable")
+func _schem_load_rpc(name: String, origin: Vector3i) -> void:
+	if not multiplayer.is_server():
+		return
+	var requester: int = multiplayer.get_remote_sender_id()
+	if requester == 0:
+		requester = multiplayer.get_unique_id()
+	_load_schematic_on_server(name, origin, requester)
+
+## RPC поворота/отражения выделения.
+@rpc("any_peer", "reliable")
+func _selection_transform_rpc(action: String, param: int, source: Dictionary) -> void:
+	if not multiplayer.is_server():
+		return
+	var requester: int = multiplayer.get_remote_sender_id()
+	if requester == 0:
+		requester = multiplayer.get_unique_id()
+	_apply_selection_transform_on_server(action, param, source, requester)
+
 # ============================================================
 #  ПОТОКИ РАСЧЁТА
 # ============================================================
@@ -451,21 +1868,100 @@ func _compute_worker(thread: Thread, compute: Callable, sel: Dictionary) -> void
 	call_deferred("_on_compute_done", thread, ops, sel)
 
 ## Главный поток: применяет операции к чанкам и отправляет изменённые чанки на перестроение.
-## Сервер только пишет блоки (перестроение у клиентов). Блоки вне выделения пропускаются.
-func _on_compute_done(thread: Thread, ops: Array, sel: Dictionary) -> void:
+## Сервер только пишет блоки (перестроение у клиентов). Блоки вне выделения
+## и не прошедшие фильтр пропускаются; палитра шума выбирает id по координате.
+func _on_compute_done(thread: Thread, ops: Array, snapshot: Dictionary) -> void:
 	thread.wait_to_finish()
 	_compute_threads.erase(thread)
+
+	var selection_snapshot: Dictionary = snapshot.get("selection", {"type": "none"})
+	var filter_snapshot: Dictionary = snapshot.get("filter", {})
+	var palette_snapshot: Dictionary = snapshot.get("palette", {})
+	var palette_enabled: bool = bool(palette_snapshot.get("enabled", false))
+	var record_history: bool = (
+		multiplayer.is_server() and not bool(snapshot.get("history", false))
+	)
+
 	var cache: Dictionary = {}
+	var previous: Dictionary = {}
+	var written: Dictionary = {}
 	for op: Dictionary in ops:
-		if not is_pos_in_selection(op["pos"], sel):
+		var pos: Vector3i = op.get("pos", Vector3i.ZERO)
+		if not is_pos_in_selection(pos, selection_snapshot):
 			continue
-		_set_block_world(cache, op["pos"], str(op["id"]), op["rot"])
+		if not _passes_filter(pos, filter_snapshot, bool(op.get("surface_op", false))):
+			continue
+		if bool(op.get("solid_only", false)):
+			if _normalize_id(_get_block_id_at(pos)) == "air":
+				continue
+		if bool(op.get("only_air", false)):
+			if _normalize_id(_get_block_id_at(pos)) != "air":
+				continue
+		var block_id: String = str(op.get("id", "stone"))
+		if bool(op.get("palette", true)) and palette_enabled:
+			block_id = _pick_palette_block(pos, palette_snapshot, block_id)
+		var rotation: Vector3 = Vector3(op.get("rot", Vector3.ZERO))
+		if record_history and not previous.has(pos):
+			previous[pos] = {
+				"id": _normalize_id(_get_block_id_at(pos)),
+				"rot": _get_block_rotation_at(pos),
+			}
+		_set_block_world(cache, pos, block_id, rotation)
+		if record_history:
+			written[pos] = {"id": block_id, "rot": rotation}
 	if not multiplayer.is_server():
 		_rebuild_all(cache)
 
+	if record_history:
+		_record_history_step(previous, written)
+
+## Складывает шаг истории в стек отмены: обратные операции (undo) и прямые
+## операции (redo). Шаги, где ничего не изменилось, не записываются;
+## слишком большие шаги не запоминаются.
+func _record_history_step(previous: Dictionary, written: Dictionary) -> void:
+	var inverse: Array = []
+	var forward: Array = []
+	for pos: Vector3i in previous.keys():
+		var old_data: Dictionary = previous[pos]
+		var new_data: Dictionary = written.get(pos, {})
+		var old_id: String = str(old_data.get("id", "air"))
+		var new_id: String = str(new_data.get("id", ""))
+		var old_rot: Vector3 = Vector3(old_data.get("rot", Vector3.UP))
+		var new_rot: Vector3 = Vector3(new_data.get("rot", Vector3.ZERO))
+		if old_id == new_id and old_rot == new_rot:
+			continue
+		inverse.append({
+			"pos": pos,
+			"id": old_id,
+			"rot": old_rot,
+			"palette": false,
+		})
+		forward.append({
+			"pos": pos,
+			"id": new_id,
+			"rot": new_rot,
+			"palette": false,
+		})
+	if inverse.is_empty() or inverse.size() > MAX_HISTORY_BLOCKS:
+		return
+	_undo_stack.append({"undo": inverse, "redo": forward})
+	if _undo_stack.size() > MAX_HISTORY_STEPS:
+		_undo_stack.pop_front()
+	_redo_stack.clear()
+
 ## Формирует одну операцию записи блока.
-func _make_op(pos: Vector3i, block_id: String, rotation: Vector3) -> Dictionary:
-	return {"pos": pos, "id": block_id, "rot": rotation}
+## palette — можно ли подменять id шумовой палитрой.
+## surface_op — операция сама работает по поверхности (sculpt/rock/smooth);
+## для неё фильтр «только поверхность» не ограничивает запись в воздух.
+func _make_op(pos: Vector3i, block_id: String, rotation: Vector3,
+		palette: bool = true, surface_op: bool = false) -> Dictionary:
+	return {
+		"pos": pos,
+		"id": block_id,
+		"rot": rotation,
+		"palette": palette,
+		"surface_op": surface_op,
+	}
 
 # ============================================================
 #  РАСЧЁТ ФИГУР (чистые данные, без нод; выполняется в потоках)
@@ -508,6 +2004,31 @@ func _ops_sphere(center: Vector3, radius: float, block_id: String,
 				if hollow and d2 < inner2:
 					continue
 				ops.append(_make_op(Vector3i(cx + dx, cy + dy, cz + dz), block_id, rotation))
+	return ops
+
+## Операции кисти: только существующие блоки, воздух не застраивается.
+func _ops_brush_sphere(center: Vector3, radius: float, block_id: String) -> Array:
+	var ops: Array = _ops_sphere(center, radius, block_id, false, 1, Vector3.ZERO)
+	for op: Dictionary in ops:
+		op["solid_only"] = true
+	return ops
+
+## Операции кисти вдоль отрезка: объединение сфер без повторов клеток.
+## Пишет только существующие блоки.
+func _ops_brush_stroke(from_center: Vector3, to_center: Vector3, radius: float,
+		block_id: String) -> Array:
+	var ops: Array = []
+	var delta: Vector3 = to_center - from_center
+	var steps: int = mini(maxi(int(ceil(delta.length())), 1), 64)
+	var seen: Dictionary = {}
+	for step: int in range(steps + 1):
+		var center: Vector3 = from_center + delta * (float(step) / float(steps))
+		for op: Dictionary in _ops_brush_sphere(center, radius, block_id):
+			var pos: Vector3i = op["pos"]
+			if seen.has(pos):
+				continue
+			seen[pos] = true
+			ops.append(op)
 	return ops
 
 ## Операции для вертикального цилиндра: круг в плоскости XZ, столбец по Y.
@@ -652,7 +2173,415 @@ func _ops_smooth(cells: Array, snapshot: Dictionary, strength: int, nb: int) -> 
 	for pos: Vector3i in cells:
 		var id: String = str(current.get(pos, ""))
 		if id != "":
-			ops.append(_make_op(pos, id, Vector3.ZERO))
+			ops.append(_make_op(pos, id, Vector3.ZERO, false))
+	return ops
+
+# ============================================================
+#  СКУЛЬПТИНГ, ROCK И ГРАДИЕНТ
+# ============================================================
+
+## Главный поток: собирает верхние блоки колонок вокруг точки.
+## Возвращает Array словарей {"x", "z", "top", "id", "dist"}.
+func _collect_surface_columns(center: Vector3, radius: float, scan: int) -> Array:
+	var columns: Array = []
+	var r: int = int(ceil(radius))
+	var cx: int = int(round(center.x))
+	var cy: int = int(round(center.y))
+	var cz: int = int(round(center.z))
+	var r2: float = radius * radius
+	var safe_scan: int = maxi(scan, 1)
+
+	for dx: int in range(-r, r + 1):
+		for dz: int in range(-r, r + 1):
+			var dist2: int = dx * dx + dz * dz
+			if float(dist2) > r2:
+				continue
+			var x: int = cx + dx
+			var z: int = cz + dz
+			var top: int = cy - safe_scan
+			var found_id: String = ""
+			for y: int in range(cy + safe_scan, cy - safe_scan - 1, -1):
+				var id: String = _normalize_id(_get_block_id_at(Vector3i(x, y, z)))
+				if id != "air":
+					top = y
+					found_id = id
+					break
+			if found_id == "":
+				continue
+			columns.append({
+				"x": x,
+				"z": z,
+				"top": top,
+				"id": found_id,
+				"dist": sqrt(float(dist2)),
+			})
+	return columns
+
+## Снап нормали грани к ближайшей оси (нормали блоков всегда осевые).
+func _snap_to_axis(normal: Vector3) -> Vector3i:
+	var ax: float = absf(normal.x)
+	var ay: float = absf(normal.y)
+	var az: float = absf(normal.z)
+	if ax >= ay and ax >= az and ax > 0.0001:
+		return Vector3i.RIGHT if normal.x > 0.0 else Vector3i.LEFT
+	if ay >= az and ay > 0.0001:
+		return Vector3i.UP if normal.y > 0.0 else Vector3i.DOWN
+	if az > 0.0001:
+		return Vector3i.BACK if normal.z > 0.0 else Vector3i.FORWARD
+	return Vector3i.UP
+
+## Снимок мира вокруг точки сварки: твёрдые блоки в кубе, покрывающем
+## сферу радиуса radius. Возвращает pos -> {"id", "rot"}.
+## Мир читается в главном потоке, расчёт уходит в отдельный поток.
+func _collect_sculpt_snapshot(surface_point: Vector3, radius: float) -> Dictionary:
+	var solid: Dictionary = {}
+	var container: Node = _get_chunks_container()
+	if container == null:
+		return solid
+	var reach: int = int(ceil(radius)) + 1
+	var base: Vector3i = Vector3i(
+		floori(surface_point.x), floori(surface_point.y), floori(surface_point.z)
+	)
+	var chunk_cache: Dictionary = {}
+	for x: int in range(base.x - reach, base.x + reach + 1):
+		for y: int in range(base.y - reach, base.y + reach + 1):
+			for z: int in range(base.z - reach, base.z + reach + 1):
+				var pos: Vector3i = Vector3i(x, y, z)
+				var id: String = _normalize_id(
+					_get_block_id_cached(pos, container, chunk_cache)
+				)
+				if id == "air":
+					continue
+				solid[pos] = {
+					"id": id,
+					"rot": _get_block_rotation_cached(pos, container, chunk_cache),
+				}
+	return solid
+
+## Профиль сварки: 1 в центре круга, 0 на краю. along — смещение вдоль
+## нормали; wrap_limit позволяет массе немного заворачивать за ребро.
+func _sculpt_profile(cell: Vector3, surface_point: Vector3, radius: float,
+		axis: Vector3i, wrap_limit: float) -> float:
+	var delta: Vector3 = cell - surface_point
+	var along: float = delta.dot(Vector3(axis))
+	if along < wrap_limit:
+		return 0.0
+	var perpendicular: Vector3 = delta - Vector3(axis) * along
+	var d: float = perpendicular.length() / maxf(radius, 0.001)
+	if d >= 1.0:
+		return 0.0
+	return sqrt(1.0 - d * d)
+
+## Есть ли у блока сосед-воздух: только такие блоки лежат на поверхности
+## и могут «свариваться» с новой массой.
+func _sculpt_has_air_neighbor(pos: Vector3i, solid: Dictionary) -> bool:
+	for direction: Vector3i in _neighbor_dirs:
+		if not solid.has(pos + direction):
+			return true
+	return false
+
+## Главный поток: готовит скульпт-сварку (чтение мира), расчёт уходит в поток.
+## center — блок под прицелом, normal — нормаль его грани. Масса наращивается
+## вокруг точки клика по всей видимой поверхности, поэтому инструмент работает
+## с любой стороны блока (как Weld в Axiom), а не только вверх.
+func _prepare_sculpt(center: Vector3, radius: float, depth: int, strength: int,
+		invert: bool, normal: Vector3 = Vector3.UP, sel: Dictionary = {}) -> void:
+	if radius <= 0.0 or strength <= 0:
+		return
+	if radius > float(MAX_SCULPT_RADIUS):
+		push_warning("world_edit.sculpt: radius too large (%d), abort" % int(radius))
+		return
+	var axis: Vector3i = _snap_to_axis(normal)
+	var surface_point: Vector3 = (
+		Vector3(center) + Vector3(0.5, 0.5, 0.5) + Vector3(axis) * 0.5
+	)
+	var solid: Dictionary = _collect_sculpt_snapshot(surface_point, radius)
+	if solid.is_empty():
+		return
+	_dispatch(
+		_ops_sculpt.bind(
+			surface_point, radius, clampi(depth, 1, MAX_SCULPT_DEPTH),
+			strength, invert, axis, solid
+		),
+		sel
+	)
+
+## Сварка: наращивает массу слоями от поверхности (или врезается внутрь).
+## Каждый слой растёт от блоков предыдущего, поэтому масса повторяет рельеф,
+## заворачивает за рёбра и не появляется в воздухе без опоры.
+func _ops_sculpt(surface_point: Vector3, radius: float, depth: int, strength: int,
+		invert: bool, axis: Vector3i, solid: Dictionary) -> Array:
+	var ops: Array = []
+	var half: Vector3 = Vector3(0.5, 0.5, 0.5)
+	var wrap_limit: float = -1.0      # наращивание: немного заворачиваем за ребро
+	var carve_limit: float = -1.0e9   # врезание: глубина не ограничена
+	var max_layers: int = maxi(depth, 1)
+	var softness: float = maxf(float(strength), 1.0)
+
+	# Затравка — только блоки на плоскости клика (±1.5 блока по нормали).
+	# Иначе масса «приваривалась» бы к любой параллельной поверхности в радиусе,
+	# даже если между ней и кликом есть пустота.
+	var frontier: Array = []
+	for pos_value: Variant in solid.keys():
+		var pos: Vector3i = pos_value
+		if not _sculpt_has_air_neighbor(pos, solid):
+			continue
+		var seed_along: float = (Vector3(pos) + half - surface_point).dot(Vector3(axis))
+		if absf(seed_along) > 1.5:
+			continue
+		frontier.append(pos)
+
+	if invert:
+		# Врезание: убираем слои твёрдых блоков от поверхности вглубь.
+		var removed: Dictionary = {}
+		var layer: int = 1
+		while layer <= max_layers and not frontier.is_empty():
+			var next_frontier: Array = []
+			for pos_value: Variant in frontier:
+				var pos: Vector3i = pos_value
+				if removed.has(pos):
+					continue
+				var profile: float = _sculpt_profile(
+					Vector3(pos) + half, surface_point, radius, axis, carve_limit
+				)
+				if profile <= 0.0:
+					continue
+				var spread: float = pow(profile, 1.0 / softness)
+				if layer > int(round(float(max_layers) * spread)):
+					continue
+				removed[pos] = true
+				ops.append(_make_op(pos, "air", Vector3.ZERO, false, true))
+				for direction: Vector3i in _neighbor_dirs:
+					var neighbor: Vector3i = pos + direction
+					if solid.has(neighbor) and not removed.has(neighbor):
+						next_frontier.append(neighbor)
+			frontier = next_frontier
+			layer += 1
+		return ops
+
+	# Наращивание: каждый слой растёт от поверхности и предыдущих слоёв.
+	# Блок и поворот берём у блока-опоры, чтобы масса совпадала с рельефом.
+	var filled: Dictionary = {}
+	var layer: int = 1
+	while layer <= max_layers and not frontier.is_empty():
+		var next_frontier: Array = []
+		for pos_value: Variant in frontier:
+			var pos: Vector3i = pos_value
+			var source: Dictionary = filled.get(pos, solid.get(pos, {}))
+			var block_id: String = str(source.get("id", "stone"))
+			var rotation: Vector3 = Vector3(source.get("rot", Vector3.UP))
+			for direction: Vector3i in _neighbor_dirs:
+				var cell: Vector3i = pos + direction
+				if solid.has(cell) or filled.has(cell):
+					continue
+				var profile: float = _sculpt_profile(
+					Vector3(cell) + half, surface_point, radius, axis, wrap_limit
+				)
+				if profile <= 0.0:
+					continue
+				var spread: float = pow(profile, 1.0 / softness)
+				if layer > int(round(float(max_layers) * spread)):
+					continue
+				filled[cell] = {"id": block_id, "rot": rotation}
+				ops.append(_make_op(cell, block_id, rotation, false, true))
+				next_frontier.append(cell)
+		frontier = next_frontier
+		layer += 1
+	return ops
+
+## Главный поток: готовит скальный инструмент, расчёт уходит в поток.
+func _prepare_rock(center: Vector3, radius: float, amplitude: int, scale: float,
+		smoothing: int, seed_value: int, block_id: String, sel: Dictionary = {}) -> void:
+	if radius <= 0.0 or amplitude <= 0:
+		return
+	if radius > float(MAX_BRUSH_RADIUS):
+		push_warning("world_edit.rock: radius too large (%d), abort" % int(radius))
+		return
+	var scan: int = maxi(maxi(amplitude + 2, int(ceil(radius))), 1)
+	var columns: Array = _collect_surface_columns(center, radius, scan)
+	if columns.is_empty():
+		return
+	_dispatch(_ops_rock.bind(columns, radius, amplitude, scale, smoothing, seed_value, block_id), sel)
+
+## Операции Rock: шум двигает поверхность вверх/вниз, затем высоты сглаживаются.
+func _ops_rock(columns: Array, radius: float, amplitude: int, scale: float,
+		smoothing: int, seed_value: int, block_id: String) -> Array:
+	var ops: Array = []
+	var inv_radius: float = 1.0 / maxf(radius, 0.001)
+	var safe_scale: float = maxf(scale, 0.001)
+
+	var heights: Dictionary = {}
+	var keys: Array[Vector2i] = []
+	for column: Dictionary in columns:
+		var x: int = int(column["x"])
+		var z: int = int(column["z"])
+		var d: float = float(column["dist"]) * inv_radius
+		var falloff: float = maxf(1.0 - d * d, 0.0)
+		var noise_value: float = _fractal_noise(
+			Vector3(float(x), 0.0, float(z)) / safe_scale, seed_value, 3
+		)
+		# Небольшой положительный сдвиг: Rock в основном наращивает массу,
+		# но шум всё равно может вырезать впадины.
+		var raw_delta: float = (noise_value * 2.0 - 1.0 + 0.35) * falloff
+		var delta: int = int(round(raw_delta * float(amplitude)))
+		var key: Vector2i = Vector2i(x, z)
+		heights[key] = int(column["top"]) + delta
+		keys.append(key)
+
+	var passes: int = clampi(smoothing, 0, 8)
+	for _pass: int in passes:
+		var next_heights: Dictionary = {}
+		for key: Vector2i in keys:
+			var sum: float = 0.0
+			var count: int = 0
+			for ox: int in range(-1, 2):
+				for oz: int in range(-1, 2):
+					var neighbor_key: Vector2i = Vector2i(key.x + ox, key.y + oz)
+					if heights.has(neighbor_key):
+						sum += float(heights[neighbor_key])
+						count += 1
+			next_heights[key] = int(round(sum / float(maxi(count, 1))))
+		heights = next_heights
+
+	for column: Dictionary in columns:
+		var x: int = int(column["x"])
+		var z: int = int(column["z"])
+		var key: Vector2i = Vector2i(x, z)
+		var top: int = int(column["top"])
+		var target: int = int(heights.get(key, top))
+		if target > top:
+			var fill_id: String = block_id
+			if fill_id == "":
+				fill_id = str(column["id"])
+			for y: int in range(top + 1, target + 1):
+				ops.append(_make_op(Vector3i(x, y, z), fill_id, Vector3.ZERO, true, true))
+		elif target < top:
+			for y: int in range(target + 1, top + 1):
+				ops.append(_make_op(Vector3i(x, y, z), "air", Vector3.ZERO, false, true))
+	return ops
+
+## Операции генерации ландшафта: кубическая область (2*radius+1) по XZ и
+## height блоков по Y вверх от центра. Высота столбца задаётся фрактальным
+## шумом; only_air не даёт инструменту разрушать существующие постройки.
+func _ops_terrain(center: Vector3i, radius: int, height: int, scale: float,
+		octaves: int, seed_value: int, block_id: String, only_air: bool) -> Array:
+	var ops: Array = []
+	var safe_radius: int = clampi(radius, 0, 256)
+	var safe_height: int = clampi(height, 1, 512)
+	if safe_radius <= 0:
+		return ops
+
+	var columns: int = (safe_radius * 2 + 1) * (safe_radius * 2 + 1)
+	if columns * safe_height > MAX_BLOCKS:
+		push_warning("world_edit.terrain: too many blocks, abort")
+		return ops
+
+	var safe_scale: float = maxf(scale, 0.001)
+	var octave_count: int = maxi(octaves, 1)
+	var fill_id: String = block_id
+	if fill_id == "":
+		fill_id = "stone"
+
+	for dx: int in range(-safe_radius, safe_radius + 1):
+		for dz: int in range(-safe_radius, safe_radius + 1):
+			var noise_value: float = _fractal_noise(
+				Vector3(float(center.x + dx), 0.0, float(center.z + dz)) / safe_scale,
+				seed_value,
+				octave_count
+			)
+			var column_height: int = int(round(noise_value * float(safe_height)))
+			column_height = clampi(column_height, 1, safe_height)
+			for dy: int in column_height:
+				var op: Dictionary = _make_op(
+					Vector3i(center.x + dx, center.y + dy, center.z + dz),
+					fill_id,
+					Vector3.ZERO,
+					true,
+					true
+				)
+				op["only_air"] = only_air
+				ops.append(op)
+	return ops
+
+## Главный поток: готовит градиент. Область — активное выделение,
+## иначе прямоугольник между точками.
+func _prepare_gradient(point_a: Vector3, point_b: Vector3, blocks: Array,
+		mode: String, interpolation: String, sel: Dictionary = {}) -> void:
+	if blocks.is_empty():
+		return
+
+	var bounds: Dictionary = get_selection_bounds(sel.get("selection", {}))
+	if bounds.is_empty():
+		var min_pos: Vector3i = Vector3i(
+			floori(minf(point_a.x, point_b.x)),
+			floori(minf(point_a.y, point_b.y)),
+			floori(minf(point_a.z, point_b.z))
+		)
+		var max_pos: Vector3i = Vector3i(
+			floori(maxf(point_a.x, point_b.x)),
+			floori(maxf(point_a.y, point_b.y)),
+			floori(maxf(point_a.z, point_b.z))
+		)
+		bounds = {"min": min_pos, "max": max_pos}
+
+	var min_bound: Vector3i = bounds.get("min", Vector3i.ZERO)
+	var max_bound: Vector3i = bounds.get("max", Vector3i.ZERO)
+	var volume: int = (
+		(max_bound.x - min_bound.x + 1) *
+		(max_bound.y - min_bound.y + 1) *
+		(max_bound.z - min_bound.z + 1)
+	)
+	if volume > MAX_GRADIENT_BLOCKS:
+		push_warning("world_edit.gradient: too many blocks (~%d), abort" % volume)
+		return
+
+	_dispatch(_ops_gradient.bind(
+		point_a, point_b, min_bound, max_bound, blocks, mode, interpolation
+	), sel)
+
+## Операции градиента: только существующие блоки (solid_only).
+func _ops_gradient(point_a: Vector3, point_b: Vector3, min_bound: Vector3i,
+		max_bound: Vector3i, blocks: Array, mode: String,
+		interpolation: String) -> Array:
+	var ops: Array = []
+	var count: int = blocks.size()
+	if count == 0:
+		return ops
+
+	var direction: Vector3 = point_b - point_a
+	var length_sq: float = direction.length_squared()
+	var radius: float = sqrt(length_sq)
+
+	for x: int in range(min_bound.x, max_bound.x + 1):
+		for y: int in range(min_bound.y, max_bound.y + 1):
+			for z: int in range(min_bound.z, max_bound.z + 1):
+				var pos: Vector3i = Vector3i(x, y, z)
+				var point: Vector3 = Vector3(pos)
+				var t: float = 0.0
+				if mode == "sphere":
+					if radius > 0.0:
+						t = (point - point_a).length() / radius
+				else:
+					if length_sq > 0.0:
+						t = (point - point_a).dot(direction) / length_sq
+				t = clampf(t, 0.0, 1.0)
+				var smooth_t: float = t
+				if interpolation == "bezier":
+					smooth_t = t * t * (3.0 - 2.0 * t)
+
+				var index: int = 0
+				if interpolation == "nearest":
+					index = clampi(int(round(smooth_t * float(count - 1))), 0, count - 1)
+				else:
+					index = clampi(int(floor(smooth_t * float(count))), 0, count - 1)
+
+				ops.append({
+					"pos": pos,
+					"id": str(blocks[index]),
+					"rot": Vector3.ZERO,
+					"palette": false,
+					"solid_only": true,
+				})
 	return ops
 
 # ============================================================
@@ -685,6 +2614,55 @@ func _get_block_id_at(world_block: Vector3i) -> String:
 	if typeof(data) == TYPE_DICTIONARY:
 		return str(data.get("id", ""))
 	return str(data)
+
+## Возвращает поворот блока по мировым координатам (для истории отмены).
+func _get_block_rotation_at(world_block: Vector3i) -> Vector3:
+	if abs(world_block.x) > MAX_COORD or abs(world_block.y) > MAX_COORD or abs(world_block.z) > MAX_COORD:
+		return Vector3.UP
+
+	var container: Node = _get_chunks_container()
+	if container == null:
+		return Vector3.UP
+
+	var cc: Vector3i = _chunk_coord_of(world_block, CHUNK_SIZE)
+	var chunk: Node = container.get_node_or_null(_chunk_name(cc))
+	if chunk == null:
+		return Vector3.UP
+
+	var lx: int = world_block.x - cc.x * CHUNK_SIZE
+	var ly: int = world_block.y - cc.y * CHUNK_SIZE
+	var lz: int = world_block.z - cc.z * CHUNK_SIZE
+	if lx < 0 or ly < 0 or lz < 0 or lx >= CHUNK_SIZE or ly >= CHUNK_SIZE or lz >= CHUNK_SIZE:
+		return Vector3.UP
+
+	var data: Variant = chunk.blocks[lx][ly][lz]
+	if typeof(data) == TYPE_DICTIONARY:
+		return Vector3(data.get("rotation", Vector3.UP))
+	return Vector3.UP
+
+## Поворот блока с кешем чанков: используется снимком сварки-скульпта.
+func _get_block_rotation_cached(world_block: Vector3i, container: Node,
+		chunk_cache: Dictionary) -> Vector3:
+	var cc: Vector3i = _chunk_coord_of(world_block, CHUNK_SIZE)
+	var chunk: Node
+	if chunk_cache.has(cc):
+		chunk = chunk_cache[cc]
+	else:
+		chunk = container.get_node_or_null(_chunk_name(cc))
+		chunk_cache[cc] = chunk
+	if chunk == null:
+		return Vector3.UP
+
+	var lx: int = world_block.x - cc.x * CHUNK_SIZE
+	var ly: int = world_block.y - cc.y * CHUNK_SIZE
+	var lz: int = world_block.z - cc.z * CHUNK_SIZE
+	if lx < 0 or ly < 0 or lz < 0 or lx >= CHUNK_SIZE or ly >= CHUNK_SIZE or lz >= CHUNK_SIZE:
+		return Vector3.UP
+
+	var data: Variant = chunk.blocks[lx][ly][lz]
+	if typeof(data) == TYPE_DICTIONARY:
+		return Vector3(data.get("rotation", Vector3.UP))
+	return Vector3.UP
 
 ## Возвращает узел-контейнер чанков. Если ссылка не задана в инспекторе,
 ## ищет её по DEFAULT_CHUNKS_PATH, а затем по имени "Chunks" в текущей сцене.
@@ -778,6 +2756,9 @@ func _set_block_world(cache: Dictionary, world_block: Vector3i,
 	var rot: Vector3 = rotation
 	if block_id == "air":
 		rot = Vector3.UP
+	elif not BlockRegistry.blocks.has(block_id):
+		push_warning("world_edit: unknown block id '%s', skip" % block_id)
+		return
 	elif BlockRegistry.blocks[block_id]["type"] != "model" and rot == Vector3.ZERO:
 		rot = Vector3.UP
 	chunk.blocks[lx][ly][lz] = {"id": block_id, "rotation": rot}

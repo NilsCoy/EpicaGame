@@ -250,6 +250,13 @@ func _get_select_block_pos(raduis: int = 25) -> Variant:
 	var inside: Vector3 = result.position - result.normal * 0.01
 	return Vector3i(floori(inside.x), floori(inside.y), floori(inside.z))
 
+## Нормаль грани блока, на который смотрит игрок (для скульптинга в любую сторону).
+func _get_select_block_normal(raduis: int = 25) -> Variant:
+	var result: Dictionary = _get_block(raduis)
+	if result.is_empty():
+		return null
+	return result.normal
+
 ## Получает глобальные координаты блока
 func _get_select_block_on_global_pos(radius: int = 25) -> Vector3:
 	var forward: Vector3 = -camera.global_transform.basis.z
