@@ -937,15 +937,15 @@ theme_override_font_sizes/font_size = 20
 text = "Выбрано схем: 0"
 horizontal_alignment = 1
 
-[node name="ConfirmButton" type="Button" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Stamp/DropdownContent"]
+[node name="ConfirmButton" type="Button" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Stamp/DropdownContent" unique_id=2131992640]
 layout_mode = 2
 text = "Расставить схемы"
 
-[node name="ClearPointsButton" type="Button" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Stamp/DropdownContent"]
+[node name="ClearPointsButton" type="Button" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Stamp/DropdownContent" unique_id=802212503]
 layout_mode = 2
 text = "Очистить точки"
 
-[node name="PointsLabel" type="Label" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Stamp/DropdownContent"]
+[node name="PointsLabel" type="Label" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Stamp/DropdownContent" unique_id=2118019901]
 layout_mode = 2
 theme_override_font_sizes/font_size = 20
 text = "Точек: 0"
@@ -958,7 +958,7 @@ text = "ЛКМ — добавить область с точками. Можно
 horizontal_alignment = 1
 autowrap_mode = 2
 
-[node name="FilterHint" type="Label" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Stamp/DropdownContent"]
+[node name="FilterHint" type="Label" parent="ToolContainer/MarginContainer/ScrollContainer/MainContainer/Stamp/DropdownContent" unique_id=839537982]
 layout_mode = 2
 theme_override_font_sizes/font_size = 20
 text = "Фильтр из правой панели проверяется в точке спавна: если условие выполнено, ставится вся схема."

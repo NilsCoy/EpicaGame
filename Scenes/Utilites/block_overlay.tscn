@@ -1,7 +1,7 @@
 [gd_scene format=3 uid="uid://cmc1j85jbtktt"]
 
 [ext_resource type="Shader" uid="uid://cj2wtjajfu6jr" path="res://Scripts/Shaders/block_overlay.gdshader" id="1_wkq2a"]
-[ext_resource type="Script" path="res://Scripts/Other/block_overlay.gd" id="2_overlay"]
+[ext_resource type="Script" uid="uid://6pkbxoqwu05f" path="res://Scripts/Other/block_overlay.gd" id="2_overlay"]
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_wkq2a"]
 render_priority = 0

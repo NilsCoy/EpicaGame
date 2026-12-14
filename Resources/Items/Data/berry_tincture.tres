@@ -1,5 +1,6 @@
 [gd_resource type="Resource" script_class="ItemData" format=3 uid="uid://ca31uar4uva6"]
 
+[ext_resource type="Script" uid="uid://bhq6gu0ok303q" path="res://Scripts/Classes/Components/Items/ItemComponent.gd" id="1_d4poy"]
 [ext_resource type="Script" uid="uid://dlcjosu5bsgwf" path="res://Scripts/Classes/InventorySystem/item_data.gd" id="1_v37lp"]
 [ext_resource type="Texture2D" uid="uid://c70nmsfspq5jk" path="res://Resources/Items/Assets/Materials/Alchemy/berry_tincture.png" id="2_v37lp"]
 
