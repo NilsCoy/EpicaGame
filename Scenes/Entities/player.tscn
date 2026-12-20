@@ -353,11 +353,11 @@ func _break_block(raduis: int = 25) -> void:
 func _move(delta: float) -> void:
 	if is_on_floor() or fly == true:
 		var anim_switch: bool = true
-		if animation.move_state == 'jump' or animation.move_state == 'fall':
-			if $AnimationTree/FallTimer.is_stopped():
-				anim_switch = false
-		else:
-			anim_switch = true
+		#if animation.move_state == 'jump' or animation.move_state == 'fall':
+		#	if $AnimationTree/FallTimer.is_stopped():
+		#		anim_switch = false
+		#else:
+		#	anim_switch = true
 		$AnimationTree/FallTimer.stop()
 		#$UI/TestLabel.text = str(anim_switch)
 		if anim_switch == true:
@@ -980,7 +980,6 @@ input_5/break_loop_at_end = false
 input_5/reset = true
 
 [sub_resource type="AnimationNodeBlendTree" id="AnimationNodeBlendTree_f1ek2"]
-graph_offset = Vector2(-492.32706, 1128.189)
 nodes/output/position = Vector2(2000, 1466.6666)
 nodes/move_blend_tree/node = ExtResource("6_3smsa")
 nodes/move_blend_tree/position = Vector2(853.3333, 1866.6666)
@@ -1686,10 +1685,10 @@ metadata/_edit_lock_ = true
 
 [node name="Skeleton3D" parent="Character/Model/blockbench_export/base" parent_id_path=PackedInt32Array(626135545, 1773000105) index="0" unique_id=687327623]
 bones/0/position = Vector3(0, -0.01875, 0)
-bones/1/rotation = Quaternion(-0.002793893, 0, 0, 0.9999961)
-bones/12/rotation = Quaternion(0.04360804, 0.0009948182, 0.022785084, 0.99878836)
+bones/1/rotation = Quaternion(-0.006787706, 0, 0, 0.99997705)
+bones/12/rotation = Quaternion(0.04359937, 0.0013212047, 0.030260561, 0.9985899)
 bones/13/rotation = Quaternion(0.043619387, 0, 0, 0.99904823)
-bones/15/rotation = Quaternion(0.04360804, -0.0009948182, -0.022785084, 0.99878836)
+bones/15/rotation = Quaternion(0.04359937, -0.0013212047, -0.030260561, 0.9985899)
 bones/16/rotation = Quaternion(0.043619387, 0, 0, 0.99904823)
 bones/18/rotation = Quaternion(0.044703674, -0.0424222, 0.028029142, 0.9977055)
 bones/19/rotation = Quaternion(-0.043619387, 0, 0, 0.99904823)
@@ -1732,12 +1731,12 @@ shape = SubResource("SphereShape3D_s1fef")
 disabled = true
 
 [node name="Physical Bone body" type="PhysicalBone3D" parent="Character/Model/blockbench_export/base/Skeleton3D/PhysicalBoneSimulator3D" unique_id=1032043776]
-transform = Transform3D(1, -6.464659e-08, -1.3886098e-07, -1.3849727e-07, 0.0055923862, -0.9999844, 6.542214e-08, 0.9999844, 0.0055923862, 1.5953593e-06, 1.1221936, -0.0021743919)
+transform = Transform3D(1, -6.465864e-08, -1.3888796e-07, -1.3799715e-07, 0.013578833, -0.99990785, 6.653861e-08, 0.99990785, 0.013578834, 1.5953593e-06, 1.122225, -0.005297875)
 collision_layer = 32
 collision_mask = 45
 joint_type = 1
-joint_offset = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.5410725e-06, -1.1949882e-05, 0.39094967)
-body_offset = Transform3D(1, -6.464659e-08, -1.38861e-07, -1.3886068e-07, 4.6216883e-06, -1, 6.464723e-08, 1, 4.6216883e-06, 1.5953593e-06, 0.39094967, 1.0143034e-05)
+joint_offset = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.5410534e-06, -1.1599215e-05, 0.391011)
+body_offset = Transform3D(1, -6.465865e-08, -1.3888796e-07, -1.388877e-07, 3.7327409e-06, -1, 6.465916e-08, 1, 3.7336722e-06, 1.5953593e-06, 0.391011, 1.0139309e-05)
 friction = 0.5
 bone_name = "body"
 joint_constraints/bias = 0.3
@@ -1749,12 +1748,12 @@ transform = Transform3D(1, 0, 0, 0, 0, 1, 0, -1, 0, 0, 0, 0)
 shape = SubResource("BoxShape3D_m8n4g")
 
 [node name="Physical Bone head" type="PhysicalBone3D" parent="Character/Model/blockbench_export/base/Skeleton3D/PhysicalBoneSimulator3D" unique_id=1892771653]
-transform = Transform3D(0.99927807, -0.027130922, -0.026595984, 0.00021243835, 0.70401084, -0.7101892, 0.03799195, 0.7096708, 0.7035084, 0.004169959, 1.5972472, -0.11989253)
+transform = Transform3D(0.9992777, -0.027137168, -0.026602106, 0.0005159999, 0.7096567, -0.7045475, 0.037997786, 0.70402485, 0.7091581, 0.004169959, 1.5962751, -0.12682961)
 collision_layer = 32
 collision_mask = 45
 joint_type = 1
-joint_offset = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.00020413892, 0.0005517602, 0.16389623)
-body_offset = Transform3D(0.99927807, -0.027130919, -0.026595978, 1.4498073e-07, 0.7000344, -0.7141091, 0.03799254, 0.71359354, 0.69952905, 0.004169959, 0.11665356, -0.11505167)
+joint_offset = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.00020604068, 0.0005590394, 0.16392237)
+body_offset = Transform3D(0.9992777, -0.027137168, -0.026602108, 1.2863893e-07, 0.70003414, -0.7141094, 0.038001288, 0.71359366, 0.6995285, 0.004169959, 0.11666715, -0.11507512)
 friction = 0.5
 bone_name = "head"
 joint_constraints/bias = 0.3
@@ -1766,12 +1765,12 @@ transform = Transform3D(0.99999994, 0, 0, 0, 0.7193396, -0.6946583, 0, 0.6946582
 shape = SubResource("BoxShape3D_i84mr")
 
 [node name="Physical Bone right_arm" type="PhysicalBone3D" parent="Character/Model/blockbench_export/base/Skeleton3D/PhysicalBoneSimulator3D" unique_id=1441217455]
-transform = Transform3D(-0.5542057, 0.5858617, -0.5912886, -0.09269561, 0.66250145, 0.7433031, 0.82720226, 0.46675265, -0.31285527, 0.3375255, 1.2294271, 0.049197115)
+transform = Transform3D(-0.55273175, 0.5758793, -0.6023709, -0.094371065, 0.67491966, 0.73183167, 0.82799864, 0.46135303, -0.31870317, 0.3394305, 1.2311023, 0.045204073)
 collision_layer = 32
 collision_mask = 45
 joint_type = 1
-joint_offset = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.0068327487, 0.008143194, 0.16249762)
-body_offset = Transform3D(-0.5580669, 0.615344, -0.5566985, 0.00038051605, 0.6710756, 0.7413889, 0.8297958, 0.41353276, -0.37473935, 0.08163819, -0.12593603, 0.06319657)
+joint_offset = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.0068278164, 0.00815515, 0.16252583)
+body_offset = Transform3D(-0.5581119, 0.6153068, -0.5566947, 0.00037995353, 0.6710953, 0.7413713, 0.82976574, 0.41355652, -0.37477994, 0.08164865, -0.12596226, 0.063204296)
 friction = 0.5
 bone_name = "right_arm"
 joint_constraints/bias = 0.3
@@ -1783,12 +1782,12 @@ transform = Transform3D(0.99999666, -7.8231096e-08, 1.2218952e-06, -2.3245811e-0
 shape = SubResource("CapsuleShape3D_f5ba2")
 
 [node name="Physical Bone right_elbow" type="PhysicalBone3D" parent="Character/Model/blockbench_export/base/Skeleton3D/PhysicalBoneSimulator3D" unique_id=585167019]
-transform = Transform3D(0.85054773, -0.46384645, 0.24782075, 0.12557872, 0.63673866, 0.76078504, -0.5106845, -0.6159629, 0.59982586, 0.40494642, 0.9800813, -0.00036232173)
+transform = Transform3D(0.8485042, -0.4734086, 0.23648468, 0.1342154, 0.6247877, 0.76917267, -0.5118857, -0.6209063, 0.59367365, 0.41055635, 0.98242, -0.0023872182)
 collision_layer = 32
 collision_mask = 45
 joint_type = 1
-joint_offset = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.0017965473, -0.0027407147, 0.16710898)
-body_offset = Transform3D(0.8555195, -0.43417105, 0.2821026, -0.00040575117, 0.5442786, 0.83890444, -0.5177704, -0.71781355, 0.4654647, -0.049868792, -0.13869601, -0.07882045)
+joint_offset = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.00179388, -0.002736438, 0.16712224)
+body_offset = Transform3D(0.85549414, -0.43420145, 0.28213257, -0.0004081875, 0.5442891, 0.8388976, -0.51781225, -0.71778715, 0.4654589, -0.04987344, -0.1387083, -0.07882381)
 friction = 0.5
 bone_name = "right_elbow"
 joint_constraints/bias = 0.3
@@ -1800,12 +1799,12 @@ transform = Transform3D(0.99927115, 0.032967016, -0.019239038, -0.033542603, 0.5
 shape = SubResource("CapsuleShape3D_kvkok")
 
 [node name="Physical Bone left_arm" type="PhysicalBone3D" parent="Character/Model/blockbench_export/base/Skeleton3D/PhysicalBoneSimulator3D" unique_id=1445211065]
-transform = Transform3D(-0.55431396, -0.585837, 0.59121156, 0.092682086, 0.66246325, 0.7433388, -0.8271313, 0.46683776, -0.31291604, -0.35082504, 1.2293792, 0.049184423)
+transform = Transform3D(-0.55283445, -0.575858, 0.60229707, 0.09435998, 0.6748822, 0.73186773, -0.82793134, 0.46143442, -0.3187602, -0.35272968, 1.2312572, 0.045189112)
 collision_layer = 32
 collision_mask = 45
 joint_type = 1
-joint_offset = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.0005603619, 0.0003822744, 0.17039312)
-body_offset = Transform3D(-0.55817443, -0.6153177, 0.5566198, -0.00039311498, 0.67104566, 0.7414161, -0.8297236, 0.41362062, -0.3748024, -0.09492174, -0.12658894, 0.063240685)
+joint_offset = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.00056559965, 0.0003919974, 0.17041877)
+body_offset = Transform3D(-0.5582137, -0.6152831, 0.5566187, -0.00039222464, 0.6710652, 0.74139833, -0.82969725, 0.4136403, -0.37483907, -0.094932795, -0.12661147, 0.06324819)
 friction = 0.5
 bone_name = "left_arm"
 joint_constraints/bias = 0.3
@@ -1817,12 +1816,12 @@ transform = Transform3D(-0.38219717, 0.022356372, 0.92381096, 0.6932694, 0.66792
 shape = SubResource("CapsuleShape3D_f5ba2")
 
 [node name="Physical Bone left_elbow" type="PhysicalBone3D" parent="Character/Model/blockbench_export/base/Skeleton3D/PhysicalBoneSimulator3D" unique_id=1190192938]
-transform = Transform3D(0.850551, 0.46383268, -0.24783517, -0.12557666, 0.6367663, 0.7607623, 0.5106795, -0.6159448, 0.59984875, -0.40689704, 0.9783071, -0.00030804425)
+transform = Transform3D(0.84851044, 0.47338942, -0.23650068, -0.13421106, 0.62482023, 0.76914704, 0.51187646, -0.62088823, 0.5937005, -0.41253322, 0.98067284, -0.002318725)
 collision_layer = 32
 collision_mask = 45
 joint_type = 1
-joint_offset = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.0003883466, -0.00066685304, 0.16794279)
-body_offset = Transform3D(0.85552263, 0.434156, -0.28211606, 0.00040708482, 0.54430825, 0.8388852, 0.51776505, -0.71780014, 0.46549135, 0.04800111, -0.14052159, -0.07845351)
+joint_offset = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.00038665533, -0.0006596111, 0.16795802)
+body_offset = Transform3D(0.8555001, 0.43418044, -0.28214702, 0.0004113689, 0.5443229, 0.8388756, 0.5178025, -0.7177743, 0.4654897, 0.048006028, -0.14053667, -0.07845596)
 friction = 0.5
 bone_name = "left_elbow"
 joint_constraints/bias = 0.3
@@ -1834,12 +1833,12 @@ transform = Transform3D(0.4854262, -0.030537136, 0.87374455, 0.7561606, 0.516305
 shape = SubResource("CapsuleShape3D_kvkok")
 
 [node name="Physical Bone right_leg" type="PhysicalBone3D" parent="Character/Model/blockbench_export/base/Skeleton3D/PhysicalBoneSimulator3D" unique_id=1476031588]
-transform = Transform3D(0.9948296, 0.05902277, -0.08264647, 0.052153137, 0.40138006, 0.9144256, 0.08714457, -0.9140079, 0.39622656, 0.14134434, 0.55038595, -0.07836853)
+transform = Transform3D(0.9948296, 0.059022762, -0.08264646, 0.052153137, 0.40138006, 0.91442555, 0.08714457, -0.91400784, 0.39622653, 0.14134434, 0.55038595, -0.07836853)
 collision_layer = 32
 collision_mask = 45
 joint_type = 1
-joint_offset = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.180692e-06, 1.0877848e-06, 0.19778925)
-body_offset = Transform3D(0.99999994, -1.6771257e-05, -1.0497868e-05, 1.5262049e-05, 0.31626222, 0.9486717, -1.2591481e-05, -0.9486717, 0.31626222, -1.0430813e-07, -0.18763739, -0.06255223)
+joint_offset = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.180692e-06, 1.0915101e-06, 0.19778924)
+body_offset = Transform3D(0.99999994, -1.6778708e-05, -1.0497868e-05, 1.5262049e-05, 0.31626222, 0.94867176, -1.2591481e-05, -0.94867176, 0.31626225, -1.0430813e-07, -0.18763739, -0.06255223)
 friction = 0.5
 bone_name = "right_leg"
 joint_constraints/bias = 0.3

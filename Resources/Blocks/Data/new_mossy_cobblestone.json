@@ -1,0 +1,9 @@
+{
+	"type": "block",
+	"textures": {
+		"top": "res://Resources/Blocks/Assets/new_mossy_cobblestone.png",
+		"bottom": "res://Resources/Blocks/Assets/new_mossy_cobblestone.png",
+		"side": "res://Resources/Blocks/Assets/new_mossy_cobblestone.png",
+	},
+	"is_rotate": false
+}

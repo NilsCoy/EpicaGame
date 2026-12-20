@@ -1019,6 +1019,11 @@ use_block={
 3d_physics/layer_5="item"
 3d_physics/layer_6="rag_doll"
 
+[network]
+
+limits/tcp/connect_timeout_seconds=120
+limits/unix/connect_timeout_seconds=120
+
 [physics]
 
 3d/physics_engine="Jolt Physics"

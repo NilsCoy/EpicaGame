@@ -117,14 +117,23 @@ func is_block(x: int, y: int, z: int) -> bool:
 	return BlockRegistry.get_type(id) != \"model\"
 
 
+# Удаление мешей и коллизий модельных блоков, добавленных add_model_block
+func clear_model_blocks() -> void:
+	for container: Node in [get_node_or_null(\"MeshInstance3D\"), get_node_or_null(\"StaticBody3D\")]:
+		if container == null:
+			continue
+		for child: Node in container.get_children():
+			if \"ModelBlock\" in child.name:
+				container.remove_child(child)
+				child.queue_free()
+
+
 # Перестроение меша
 func rebuild() -> void:
 	#if OS.has_feature(\"dedicated_server\"):
 		#return
 
-	for child: Node in get_children():
-		if 'ModelBlock' in child.name:
-			child.free()
+	clear_model_blocks()
 
 	#if rebuild_thread.is_started():
 		#rebuild_thread.wait_to_finish()
@@ -172,7 +181,8 @@ func update_mesh(mesh: ArrayMesh) -> void:
 	mesh_instance.mesh = mesh
 	collision_shape.shape = mesh.create_trimesh_shape()
 
-# Добавление блок-модель
+# Добавление блок-модели: меш добавляется в существующий MeshInstance3D чанка,
+# коллизия — в существующий StaticBody3D. Отдельный PhysicsBody3D на блок не создаётся.
 func add_model_block(x: int, y: int, z: int, block_id: String, block_rotation: Vector3) -> void:
 	# Безопасно достаём путь ассета
 	var asset_path: String = BlockRegistry.get_block(block_id).get(\"asset\", \"\")
@@ -185,28 +195,16 @@ func add_model_block(x: int, y: int, z: int, block_id: String, block_rotation: V
 		push_warning(\"Failed to load model for block '%s': '%s'\" % [block_id, asset_path])
 		return
 
-	var instance: Node = scene.instantiate()
+	var instance: Node3D = scene.instantiate() as Node3D
 	if instance == null:
 		push_warning(\"Failed to instantiate model for block '%s'\" % block_id)
 		return
 
-	Global.create_collision(instance,[1],[1])
-	var static_instance: StaticBody3D = StaticBody3D.new()
-	static_instance.add_child(instance)
+	var node_name: String = \"ModelBlock_\" + str(x) + \"_\" + str(y) + \"_\" + str(z)
+	var body: StaticBody3D = get_node_or_null(\"StaticBody3D\")
 
-	static_instance.set_collision_mask_value(1, false)
-	static_instance.set_collision_mask_value(2, true)
-	static_instance.set_collision_layer_value(1, false)
-	static_instance.set_collision_layer_value(2, true)
-
-	var collision: CollisionShape3D = CollisionShape3D.new()
-	var box: BoxShape3D = BoxShape3D.new()
-	box.size = Vector3(1, 1, 1)
-	collision.shape = box
-	collision.position = Vector3(0.5, 0.5, 0.5)
-	static_instance.add_child(collision)
-
-	static_instance.position = Vector3(x, y, z)
+	instance.name = node_name
+	instance.position = Vector3(x, y, z)
 
 	if block_rotation == Vector3.RIGHT:
 		instance.rotation_degrees.y = -90
@@ -219,8 +217,18 @@ func add_model_block(x: int, y: int, z: int, block_id: String, block_rotation: V
 		instance.position.x += 1
 		instance.position.z += 1
 
-	static_instance.name = \"ModelBlock_\" + str(x) + \"_\" + str(y) + \"_\" + str(z)
-	add_child(static_instance)
+	# Визуал — в общий MeshInstance3D чанка
+	mesh_instance.add_child(instance)
+
+	# Коллизия — один бокс на блок в общем StaticBody3D чанка
+	if body != null:
+		var collision: CollisionShape3D = CollisionShape3D.new()
+		var box: BoxShape3D = BoxShape3D.new()
+		box.size = Vector3.ONE
+		collision.shape = box
+		collision.name = node_name
+		collision.position = Vector3(x + 0.5, y + 0.5, z + 0.5)
+		body.add_child(collision)
 
 # Добавление граней блока
 func add_block_faces(st: SurfaceTool, x: int, y: int, z: int, block_id: String, block_rotation: Vector3) -> void:
@@ -623,7 +631,7 @@ script = SubResource("GDScript_1i61x")
 
 [node name="StaticBody3D" type="StaticBody3D" parent="." unique_id=28209037]
 collision_layer = 3
-collision_mask = 2
+collision_mask = 3
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="StaticBody3D" unique_id=626727669]
 

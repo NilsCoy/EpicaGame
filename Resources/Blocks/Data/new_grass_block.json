@@ -1,0 +1,9 @@
+{
+	"type": "block",
+	"textures": {
+		"top": "res://Resources/Blocks/Assets/new_grass_block_top.png",
+		"bottom": "res://Resources/Blocks/Assets/new_dirt.png",
+		"side": "res://Resources/Blocks/Assets/new_grass_block_side.png",
+	},
+	"is_rotate": false
+}

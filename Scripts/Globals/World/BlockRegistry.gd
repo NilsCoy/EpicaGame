@@ -77,7 +77,16 @@ func get_blocks() -> Dictionary:
 	if files != []:
 		for file: String in files:
 			var block: Dictionary = FileManager.read_json(FileManager.get_file_path('Resources/Blocks/Data/'+file, true))
-			result[file.split(".")[0]] = block
+			if block["type"] == "block":
+				if load(block["textures"]["top"]) != null and load(block["textures"]["bottom"]) != null and load(block["textures"]["side"]) != null:
+					result[file.split(".")[0]] = block
+				else: result[file.split(".")[0]] = ERROR_BLOCK
+			elif block["type"] == "model":
+				if load(block["asset"]) != null:
+					result[file.split(".")[0]] = block
+				else: result[file.split(".")[0]] = ERROR_BLOCK
+			else:
+				result[file.split(".")[0]] = ERROR_BLOCK
 	result['error_block'] = ERROR_BLOCK
 	return result
 
@@ -93,7 +102,7 @@ func generate_texture_atlas() -> void:
 
 	var texture_count: int = unique_paths.size()
 	var first_tex: Texture2D = load(unique_paths[0])
-	var tile_px_size: int = first_tex.get_width() if first_tex != null else 16
+	var tile_px_size: int = 32 #first_tex.get_width() if first_tex != null else 16
 
 	ATLAS_SIZE = int(ceil(sqrt(texture_count)))
 	TILE_SIZE = 1.0 / ATLAS_SIZE

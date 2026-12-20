@@ -34,28 +34,32 @@ func init_inventory() -> void:
 	$InventoryContainer/BlocksContainer.columns = blocks_data.grid_size.x
 	$HotBarContainer.columns = hot_bar_data.grid_size.x
 	
-	var files: Array = FileManager.get_files_in_directory(
-		FileManager.get_file_path(\"Resources/Blocks/Data\", true)
-	)
+	#var files: Array = FileManager.get_files_in_directory(
+	#	FileManager.get_file_path(\"Resources/Blocks/Data\", true)
+	#)
+	
+	var blocks: Dictionary = BlockRegistry.blocks
 
-	for file: String in files:
+	for block: int in range(blocks.size()):
+		var key: String = blocks.keys()[block]
+		
 		var slot: SlotData = SlotData.new()
 		var item: ItemData = ItemData.new()
 
-		item.type = file.split(\".\")[0]
-		item.item_name = file.split(\".\")[0]
+		item.type = blocks[key].get(\"type\", \"block\")
+		item.item_name = key
 		item.size = Vector2i(1, 1)
 
-		var block: Dictionary = FileManager.read_json(
-			FileManager.get_file_path(
-				\"Resources/Blocks/Data/\" + file,
-				true
-			)
-		)
+		#var block: Dictionary = FileManager.read_json(
+		#	FileManager.get_file_path(
+		#		\"Resources/Blocks/Data/\" + file,
+		#		true
+		#	)
+		#)
 
-		if block[\"type\"] == \"block\":
+		if item.type == \"block\":
 			var atlas_texture: Texture2D = load(
-				block[\"textures\"][\"side\"]
+				blocks[key][\"textures\"][\"side\"]
 			)
 
 			var texture: AtlasTexture = AtlasTexture.new()
@@ -63,8 +67,8 @@ func init_inventory() -> void:
 
 			item.texture = texture
 
-		elif block[\"type\"] == \"model\":
-			item.texture = get_texture_3d(block[\"asset\"])
+		elif item.type == \"model\":
+			item.texture = get_texture_3d(blocks[key][\"asset\"])
 
 		item.category = 'block'
 		item.max_stack = 99
@@ -86,7 +90,9 @@ func init_inventory() -> void:
 func get_texture_3d(path: String) -> AtlasTexture:
 	for i: Node in $BlockScreen/Scene.get_children():
 		i.free()
-	var node: Variant = load(path).instantiate()
+	var node: Variant = load(path)
+	if node != null:
+		node = node.instantiate()
 	$BlockScreen/Scene.add_child(node)
 	var texture: AtlasTexture = AtlasTexture.new()
 	texture.atlas = $BlockScreen.get_texture()

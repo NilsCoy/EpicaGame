@@ -77,7 +77,7 @@ func _exit_tree() -> void:
 func _process(_delta: float) -> void:
 	if not multiplayer.has_multiplayer_peer():
 		return
-	if multiplayer.is_server():
+	if OS.has_feature("dedicated_server"):
 		_broadcast_dirty_chunks()
 	else:
 		_update_center()
@@ -212,9 +212,11 @@ func _apply_chunk(data: Dictionary) -> void:
 		chunk.blocks = data.blocks
 		_start_mesh(chunk)
 
-## Главный поток: удаляет старые ModelBlock-ноды чанка перед перестроением.
-## Встроенный скрипт chunk.tscn не имеет метода clear_model_blocks, поэтому очистка делается здесь.
+## Главный поток: удаляет старые меши и коллизии модельных блоков чанка перед перестроением.
 func _clear_model_blocks(chunk: Node3D) -> void:
+	if chunk.has_method("clear_model_blocks"):
+		chunk.clear_model_blocks()
+		return
 	for child: Node in chunk.get_children():
 		if "ModelBlock" in child.name:
 			chunk.remove_child(child)
