@@ -2,13 +2,10 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://c3ncsom2lfgy1"
+uid="uid://didstppkuccc"
 path="res://.godot/imported/traning_dummy_0.png-19e9aafc7c04e8d81be3e11b8e1cc76f.ctex"
 metadata={
 "vram_texture": false
-}
-generator_parameters={
-"md5": "c6e58fb23bd23175c9121b73a4f13444"
 }
 
 [deps]
@@ -20,6 +17,7 @@ dest_files=["res://.godot/imported/traning_dummy_0.png-19e9aafc7c04e8d81be3e11b8
 
 compress/mode=0
 compress/high_quality=false
+compress/high_quality_mode=0
 compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0
@@ -28,6 +26,8 @@ compress/normal_map=0
 compress/channel_pack=0
 mipmaps/generate=false
 mipmaps/limit=-1
+mipmaps/preserve_alpha_test_coverage=false
+mipmaps/alpha_test_threshold=0.5
 roughness/mode=0
 roughness/src_normal=""
 process/channel_remap/red=0

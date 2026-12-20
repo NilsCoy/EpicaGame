@@ -1,0 +1,10 @@
+{
+	"type": "block",
+	"textures": {
+		"top": "res://Resources/Blocks/Assets/new_oak_log_top.png",
+		"bottom": "res://Resources/Blocks/Assets/new_oak_log_top.png",
+		"side": "res://Resources/Blocks/Assets/new_oak_log.png",
+	},
+	"collision": true,
+	"rotate": "y"
+}

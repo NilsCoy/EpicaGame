@@ -8,10 +8,6 @@
 
 config_version=5
 
-[animation]
-
-compatibility/default_parent_skeleton_in_mesh_instance_3d=true
-
 [application]
 
 config/name="Skalm"
@@ -1022,6 +1018,11 @@ use_block={
 3d_physics/layer_4="entity"
 3d_physics/layer_5="item"
 3d_physics/layer_6="rag_doll"
+
+[network]
+
+limits/tcp/connect_timeout_seconds=120
+limits/unix/connect_timeout_seconds=120
 
 [physics]
 

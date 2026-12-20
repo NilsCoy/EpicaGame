@@ -1,0 +1,6 @@
+{
+	"type": "model",
+	"asset": "res://Resources/Blocks/Assets/new_grass.gltf",
+	"collision": false,
+	"rotate": "random_y"
+}

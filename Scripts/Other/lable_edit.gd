@@ -39,7 +39,7 @@ func _ready() -> void:
 			check_box.button_pressed = false
 		check_box.show()
 		line_edit.hide()
-		check_box.pressed.connect(_on_check_box_pressed)
+		check_box.toggled.connect(_on_check_box_pressed)
 	# Если тип ввода не bool, то мы используем line_edit
 	else:
 		check_box.hide()
@@ -52,7 +52,7 @@ func _input(event: InputEvent) -> void:
 		check_box.release_focus()
 
 ## Обрабатываем изменение check_box
-func _on_check_box_pressed() -> void:
+func _on_check_box_pressed(_pressed: bool) -> void:
 	value_changed.emit(bool(check_box.button_pressed))
 
 ## Обрабатываем изменение line_edit

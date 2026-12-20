@@ -12,6 +12,7 @@
 [ext_resource type="PackedScene" uid="uid://bpa5r2i2c8gv0" path="res://Scenes/UI/creative_inventory.tscn" id="11_axtvl"]
 [ext_resource type="Shader" uid="uid://cngvw826l31p8" path="res://Scripts/Shaders/blur.gdshader" id="11_plo7s"]
 [ext_resource type="PackedScene" uid="uid://bddn6irh7p6vb" path="res://Scenes/UI/player_inventory.tscn" id="12_onufr"]
+[ext_resource type="Script" uid="uid://d3ff2apyt57lj" path="res://Scripts/Other/chat_input.gd" id="13_chatinput"]
 
 [sub_resource type="GDScript" id="GDScript_s1fef"]
 script/source = "extends CanvasLayer
@@ -208,6 +209,7 @@ custom_minimum_size = Vector2(0, 30)
 layout_mode = 1
 anchors_preset = 10
 anchor_right = 1.0
+offset_bottom = 30.0
 grow_horizontal = 2
 metadata/_edit_lock_ = true
 
@@ -427,6 +429,8 @@ anchor_bottom = 0.897
 offset_bottom = -0.1000061
 grow_horizontal = 2
 grow_vertical = 2
+theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
+theme_override_colors/font_shadow_color = Color(0, 0, 0, 0.27058825)
 theme_override_font_sizes/normal_font_size = 24
 theme_override_font_sizes/bold_font_size = 24
 theme_override_font_sizes/bold_italics_font_size = 24
@@ -449,6 +453,7 @@ placeholder_text = "Enter text..."
 emoji_menu_enabled = false
 drag_and_drop_selection_enabled = false
 flat = true
+script = ExtResource("13_chatinput")
 metadata/_edit_lock_ = true
 
 [node name="Background" type="ColorRect" parent="." unique_id=577186064]

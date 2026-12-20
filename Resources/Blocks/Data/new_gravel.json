@@ -1,0 +1,10 @@
+{
+	"type": "block",
+	"textures": {
+		"top": "res://Resources/Blocks/Assets/new_gravel.png",
+		"bottom": "res://Resources/Blocks/Assets/new_gravel.png",
+		"side": "res://Resources/Blocks/Assets/new_gravel.png",
+	},
+	"collision": true,
+	"rotate": ""
+}

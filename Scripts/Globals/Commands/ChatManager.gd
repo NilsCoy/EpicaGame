@@ -73,6 +73,7 @@ func _send_command_to_server(from: int, command: Array) -> void:
 					"summon": _command_summon(player, command)
 					"time": _command_time(player, command)
 					"setblock": _command_setblock(player, command)
+					"we": _command_we(player, command)
 					_:
 						#send_message(player.player_id, 'Неправильная команда!')
 						#send_message(player.player_id, 'Список команд: /help')
@@ -91,6 +92,7 @@ func _command_help(from: Node, command: Array) -> void:
 	rpc_id(from.player_id, '_message', '/summon -> Призвать сущность')
 	rpc_id(from.player_id, '_message', '/time -> Изменить время')
 	rpc_id(from.player_id, '_message', '/setblock -> поставить блок')
+	rpc_id(from.player_id, '_message', '/we -> команды WorldEdit (выделение, схемы, поворот)')
 
 func _command_broadcast(from: Node, command: Array) -> void:
 	if command.size() >= 2:
@@ -283,3 +285,158 @@ func _command_setblock(from: Node, command: Array) -> void:
 		rpc_id(from.player_id, '_message', 'Блок {id} был установлен на {x}, {y}, {z}'.format({'id':command[1],'x':command[3],'y':command[4],'z':command[5]}))
 	else:
 		rpc_id(from.player_id, '_message', 'Используй: /setblock <block_id> <x> <y> <z>')
+
+## Направления, которые понимает /we expand.
+const WE_DIRECTIONS: Array[String] = [
+	"up", "down", "right", "left", "forward", "front", "backward", "back",
+	"north", "south", "east", "west"
+]
+
+## /we expand <кол-во> [направление] — расширить выделение.
+## Если направление не указано, клиент берёт направление взгляда камеры.
+func _command_we(from: Node, command: Array) -> void:
+	if command.size() < 2:
+		_we_usage(from)
+		return
+
+	var action: String = str(command[1]).to_lower()
+	match action:
+		"expand", "shrink":
+			var amount: int = 1
+			var direction: String = ""
+			var valid: bool = true
+			for i: int in range(2, command.size()):
+				var arg: String = str(command[i]).strip_edges().to_lower()
+				if arg.is_valid_int():
+					amount = int(arg)
+				elif arg in WE_DIRECTIONS:
+					direction = arg
+				else:
+					valid = false
+			if not valid or amount == 0:
+				_we_usage(from)
+				return
+			rpc_id(from.player_id, "_we_apply", action, amount, direction)
+		"clear":
+			rpc_id(from.player_id, "_we_apply", "clear", 0, "")
+		"info":
+			rpc_id(from.player_id, "_we_apply", "info", 0, "")
+		"rotate":
+			var angle: int = 90
+			if command.size() >= 3 and str(command[2]).strip_edges().is_valid_int():
+				angle = int(command[2])
+			if angle != 90 and angle != -90:
+				_we_usage(from)
+				return
+			rpc_id(from.player_id, "_we_apply", "rotate", angle, "")
+		"mirror":
+			var axis: int = -1
+			if command.size() >= 3:
+				match str(command[2]).strip_edges().to_lower():
+					"x":
+						axis = 0
+					"y":
+						axis = 1
+					"z":
+						axis = 2
+			if axis < 0:
+				_we_usage(from)
+				return
+			rpc_id(from.player_id, "_we_apply", "mirror", axis, "")
+		"schem", "schematics", "schema":
+			_command_we_schem(from, command)
+		_:
+			_we_usage(from)
+
+## /we schem list|save <название>|load <название>.
+func _command_we_schem(from: Node, command: Array) -> void:
+	if command.size() < 3:
+		_we_schem_usage(from)
+		return
+	var sub: String = str(command[2]).strip_edges().to_lower()
+	match sub:
+		"list":
+			var names: Array[String] = WorldEdit.list_schematics()
+			if names.is_empty():
+				rpc_id(from.player_id, '_message', 'Схемы не найдены. Папка сервера: ' + WorldEdit.get_schem_dir())
+				return
+			rpc_id(from.player_id, '_message', 'Схемы (%d), папка сервера: %s' % [
+				names.size(), WorldEdit.get_schem_dir()
+			])
+			for schem_name: String in names:
+				rpc_id(from.player_id, '_message', '  ' + schem_name)
+		"save":
+			if command.size() < 4:
+				_we_schem_usage(from)
+				return
+			var save_name: String = " ".join(command.slice(3)).strip_edges()
+			if save_name == "":
+				_we_schem_usage(from)
+				return
+			rpc_id(from.player_id, "_we_schem_apply", "save", save_name)
+		"load":
+			if command.size() < 4:
+				_we_schem_usage(from)
+				return
+			var load_name: String = " ".join(command.slice(3)).strip_edges()
+			if load_name == "":
+				_we_schem_usage(from)
+				return
+			rpc_id(from.player_id, "_we_schem_apply", "load", load_name)
+		_:
+			_we_schem_usage(from)
+
+## Подсказка по команде /we.
+func _we_usage(from: Node) -> void:
+	rpc_id(from.player_id, '_message', 'Команды WorldEdit:')
+	rpc_id(from.player_id, '_message', '/we info — сведения о выделении')
+	rpc_id(from.player_id, '_message', '/we clear — снять выделение')
+	rpc_id(from.player_id, '_message', '/we expand <кол-во> [направление] — расширить')
+	rpc_id(from.player_id, '_message', '/we shrink <кол-во> [направление] — уменьшить')
+	rpc_id(from.player_id, '_message', '/we rotate <90|-90> — повернуть вокруг оси Y')
+	rpc_id(from.player_id, '_message', '/we mirror <x|y|z> — отразить выделение')
+	rpc_id(from.player_id, '_message', '/we schem — схемы: save/load/list')
+	rpc_id(from.player_id, '_message', 'Штамп схем — панель «Штамп схем» и кнопка «Браузер схем»')
+	rpc_id(from.player_id, '_message', 'Направления: up, down, right, left, forward, backward')
+
+## Подсказка по команде /we schem.
+func _we_schem_usage(from: Node) -> void:
+	rpc_id(from.player_id, '_message', 'Команды схем:')
+	rpc_id(from.player_id, '_message', '/we schem list — список схем на сервере')
+	rpc_id(from.player_id, '_message', '/we schem save <название> — сохранить выделение')
+	rpc_id(from.player_id, '_message', '/we schem load <название> — вставить и выделить')
+
+## Клиентская часть команд схем: сохраняет/загружает на сервере.
+@rpc("authority", "call_local", "reliable")
+func _we_schem_apply(action: String, schem_name: String) -> void:
+	match action:
+		"save":
+			WorldEdit.save_schematic(schem_name)
+		"load":
+			WorldEdit.load_schematic(schem_name, WorldEdit.get_schematic_origin())
+		_:
+			_message('Неизвестная команда схем: ' + action)
+
+## Выполняется на клиенте: меняет локальное выделение (направление камеры доступно только там).
+@rpc("authority", "call_local", "reliable")
+func _we_apply(action: String, amount: int, direction: String) -> void:
+	match action:
+		"expand":
+			if not WorldEdit.expand_selection(amount, direction):
+				_message('Не удалось расширить выделение (оно не задано или направление нулевое)')
+			else:
+				_message(WorldEdit.get_selection_summary())
+		"shrink":
+			if not WorldEdit.expand_selection(-absi(amount), direction):
+				_message('Не удалось уменьшить выделение (оно не задано или направление нулевое)')
+			else:
+				_message(WorldEdit.get_selection_summary())
+		"clear":
+			WorldEdit.clear_selection()
+			_message('Выделение снято')
+		"info":
+			_message(WorldEdit.get_selection_summary())
+		"rotate":
+			WorldEdit.rotate_selection(amount)
+		"mirror":
+			WorldEdit.mirror_selection(amount)

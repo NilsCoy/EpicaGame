@@ -1,6 +1,7 @@
 [gd_resource type="Resource" script_class="ItemData" format=3 uid="uid://bucowrfj7loys"]
 
 [ext_resource type="Script" uid="uid://dlcjosu5bsgwf" path="res://Scripts/Classes/InventorySystem/item_data.gd" id="1_516lf"]
+[ext_resource type="Script" uid="uid://bhq6gu0ok303q" path="res://Scripts/Classes/Components/Items/ItemComponent.gd" id="1_mthou"]
 [ext_resource type="Texture2D" uid="uid://6tcoxttr53d1" path="res://Resources/Items/Assets/Materials/Smith/raw_iron.png" id="2_516lf"]
 
 [sub_resource type="AtlasTexture" id="AtlasTexture_354lq"]

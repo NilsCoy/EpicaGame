@@ -1,0 +1,10 @@
+{
+	"type": "block",
+	"textures": {
+		"top": "res://Resources/Blocks/Assets/new_stone.png",
+		"bottom": "res://Resources/Blocks/Assets/new_stone.png",
+		"side": "res://Resources/Blocks/Assets/new_stone.png",
+	},
+	"collision": true,
+	"rotate": ""
+}

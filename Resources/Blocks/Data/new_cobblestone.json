@@ -1,0 +1,10 @@
+{
+	"type": "block",
+	"textures": {
+		"top": "res://Resources/Blocks/Assets/new_cobblestone.png",
+		"bottom": "res://Resources/Blocks/Assets/new_cobblestone.png",
+		"side": "res://Resources/Blocks/Assets/new_cobblestone.png",
+	},
+	"collision": true,
+	"rotate": ""
+}

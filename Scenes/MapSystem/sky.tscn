@@ -64,18 +64,18 @@ shader_parameter/cirrus_absorption = 2.0
 shader_parameter/cirrus_sky_tint_fade = 0.5
 shader_parameter/cirrus_size = 1.0
 shader_parameter/cirrus_uv = Vector2(0.16, 0.11)
-shader_parameter/cirrus_position1 = Vector2(0.8534382, 0.8534382)
-shader_parameter/cirrus_position2 = Vector2(0.8534382, 0.8534382)
+shader_parameter/cirrus_position1 = Vector2(0.080211334, 0.080211334)
+shader_parameter/cirrus_position2 = Vector2(0.080211334, 0.080211334)
 shader_parameter/cirrus_texture = ExtResource("2_xqayt")
 shader_parameter/cumulus_visible = true
-shader_parameter/cumulus_intensity = 0.8
+shader_parameter/cumulus_intensity = 0.6
 shader_parameter/cumulus_coverage = 0.55
 shader_parameter/cumulus_thickness = 0.05
 shader_parameter/cumulus_absorption = 2.0
 shader_parameter/cumulus_noise_freq = 3.0
 shader_parameter/cumulus_sky_tint_fade = 0.0
 shader_parameter/cumulus_size = 0.5
-shader_parameter/cumulus_position = Vector2(6.3791504, 6.3791504)
+shader_parameter/cumulus_position = Vector2(0.40103412, 0.40103412)
 shader_parameter/cumulus_texture = ExtResource("3_ab4n6")
 shader_parameter/cumulus_partial_mie_phase = Vector3(0.91, 1.09, 0.6)
 shader_parameter/cumulus_mie_intensity = 0.5
@@ -95,11 +95,15 @@ background_mode = 2
 sky = SubResource("Sky_oolvx")
 ambient_light_source = 3
 ambient_light_color = Color(0.7495675, 0.64893496, 0.5985086, 1)
+ambient_light_sky_contribution = 0.0
+ambient_light_energy = 0.0
 reflected_light_source = 2
 tonemap_mode = 3
 tonemap_white = 6.0
+ssr_fade_in = 0.011148812
+ssil_enabled = true
 
-[sub_resource type="CameraAttributesPractical" id="CameraAttributesPractical_owvpf"]
+[sub_resource type="CameraAttributesPractical" id="CameraAttributesPractical_3kx80"]
 
 [sub_resource type="SceneReplicationConfig" id="SceneReplicationConfig_3kx80"]
 properties/0/path = NodePath(".:game_date")
@@ -112,12 +116,15 @@ properties/2/path = NodePath(".:current_time")
 properties/2/spawn = true
 properties/2/replication_mode = 1
 
+[sub_resource type="BoxMesh" id="BoxMesh_3kx80"]
+
 [node name="Sky3D" type="WorldEnvironment" unique_id=723935334]
 environment = SubResource("Environment_3i4rh")
-camera_attributes = SubResource("CameraAttributesPractical_owvpf")
+camera_attributes = SubResource("CameraAttributesPractical_3kx80")
 script = ExtResource("8_oe77o")
 editor_time_enabled = false
-cloud_intensity = 0.8
+sky_contribution = 0.0
+ambient_energy = 0.0
 wind_direction = 2.35619451204804
 metadata/_custom_type_script = "uid://deo0gxkmk2ahd"
 
@@ -125,6 +132,8 @@ metadata/_custom_type_script = "uid://deo0gxkmk2ahd"
 transform = Transform3D(0.5451222, -0.29675442, 0.7840782, 0, 0.9352562, 0.35397157, -0.8383566, -0.19295776, 0.5098289, 0.7840782, 0.35397157, 0.5098289)
 light_color = Color(0.99415886, 0.86068887, 0.79380786, 1)
 shadow_enabled = true
+shadow_normal_bias = 10.0
+shadow_contact_shadows_allow = false
 
 [node name="MoonLight" type="DirectionalLight3D" parent="." unique_id=645695748]
 transform = Transform3D(0, -0.39684853, -0.9178841, -0.97984993, -0.18333364, 0.07926457, -0.19973506, 0.8993887, -0.388852, -0.9178841, 0.07926457, -0.388852)
@@ -140,7 +149,6 @@ moon_azimuth = -5.1131067
 moon_altitude = -1.4914485
 fog_sea_level = -200.0
 wind_direction = 2.35619451204804
-cumulus_intensity = 0.8
 cumulus_thickness = 0.05
 cumulus_noise_freq = 3.0
 cumulus_mie_intensity = 0.5
@@ -153,9 +161,19 @@ dome_path = NodePath("../SkyDome")
 year = 1000
 
 [node name="ReflectionProbe" type="ReflectionProbe" parent="." unique_id=2115986416]
-update_mode = 1
+intensity = 0.5
 blend_distance = 8.0
 size = Vector3(2000, 2000, 2000)
 
 [node name="MultiplayerSynchronizer" type="MultiplayerSynchronizer" parent="." unique_id=1401420900]
 replication_config = SubResource("SceneReplicationConfig_3kx80")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="." unique_id=718186042]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.4443617, 0, 0)
+visible = false
+mesh = SubResource("BoxMesh_3kx80")
+
+[node name="MeshInstance3D2" type="MeshInstance3D" parent="." unique_id=831314337]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.7355101, 0.880113, -0.19495285)
+visible = false
+mesh = SubResource("BoxMesh_3kx80")

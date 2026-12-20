@@ -1,0 +1,6 @@
+{
+	"type": "model",
+	"asset": "res://Resources/Blocks/Assets/new_parent_leaves.gltf",
+	"collision": false,
+	"rotate": "random_x_y"
+}

@@ -1,5 +1,6 @@
 [gd_resource type="Resource" script_class="ItemData" format=3 uid="uid://cw5vd26wlfcbn"]
 
+[ext_resource type="Script" uid="uid://bhq6gu0ok303q" path="res://Scripts/Classes/Components/Items/ItemComponent.gd" id="1_72mht"]
 [ext_resource type="Script" uid="uid://dlcjosu5bsgwf" path="res://Scripts/Classes/InventorySystem/item_data.gd" id="1_brtkx"]
 [ext_resource type="Texture2D" uid="uid://wvnyandadmxi" path="res://Resources/Items/Assets/Materials/Smith/iron_ingot.png" id="2_brtkx"]
 
