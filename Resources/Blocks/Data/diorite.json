@@ -5,5 +5,6 @@
 		"bottom": "res://Resources/Blocks/Assets/diorite.png",
 		"side": "res://Resources/Blocks/Assets/diorite.png",
 	},
-	"is_rotate": false
+	"collision": true,
+	"rotate": ""
 }

@@ -5,5 +5,6 @@
 		"bottom": "res://Resources/Blocks/Assets/smooth_stone.png",
 		"side": "res://Resources/Blocks/Assets/smooth_stone.png",
 	},
-	"is_rotate": false
+	"collision": true,
+	"rotate": ""
 }

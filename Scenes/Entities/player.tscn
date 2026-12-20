@@ -286,18 +286,16 @@ func _get_select_block_on_global_pos(radius: int = 25) -> Vector3:
 ## Установка блоков
 @rpc(\"any_peer\")
 func _place_block(raduis: int = 25, block: String = curr_block) -> void:
-	var forward: Vector3 = -camera.global_transform.basis.z
-	forward.y = 0
-	forward = forward.normalized()
-	
-	var rot: Vector3 = _get_rotation_from_forward(forward)
+	# Полное направление взгляда (с наклоном) — режимы rotate из JSON решают сами,
+	# какие оси использовать. Сид рандома — мировая позиция целевой клетки.
+	var look_direction: Vector3 = (-camera.global_transform.basis.z).normalized()
 	var result: Dictionary = _get_block(raduis)
 	
 	if result:
 		var chunk: Node3D = result.collider.get_parent()
 		if chunk.has_method(\"place_block\"):
-			chunk.place_block(result.position, result.normal, block, rot)
-			chunk.rpc(\"place_block\", result.position, result.normal, block, rot)
+			chunk.place_block(result.position, result.normal, block, look_direction)
+			chunk.rpc(\"place_block\", result.position, result.normal, block, look_direction)
 
 ## Копирование блока на который смотришь
 func _copy_block(raduis: int = 25) -> void:

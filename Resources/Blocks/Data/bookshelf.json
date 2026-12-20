@@ -5,5 +5,6 @@
 		"bottom": "res://Resources/Blocks/Assets/oak_planks.png",
 		"side": "res://Resources/Blocks/Assets/bookshelf.png",
 	},
-	"is_rotate": false
+	"collision": true,
+	"rotate": ""
 }

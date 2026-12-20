@@ -1244,8 +1244,7 @@ func get_block_preview_color(block_id: String, face: String = "side") -> Color:
 	var color: Color = Color(0.55, 0.55, 0.58, 1.0)
 	var data: Dictionary = BlockRegistry.blocks.get(block_id, {})
 	if str(data.get("type", "")) == "block":
-		var textures: Dictionary = data.get("textures", {})
-		var texture_path: String = str(textures.get(face, textures.get("side", "")))
+		var texture_path: String = BlockRegistry.get_first_texture_path(block_id, face)
 		if texture_path != "":
 			var texture: Texture2D = load(texture_path) as Texture2D
 			if texture != null:

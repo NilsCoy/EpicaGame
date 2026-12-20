@@ -59,7 +59,7 @@ func init_inventory() -> void:
 
 		if item.type == \"block\":
 			var atlas_texture: Texture2D = load(
-				blocks[key][\"textures\"][\"side\"]
+				BlockRegistry.get_first_texture_path(key, \"side\")
 			)
 
 			var texture: AtlasTexture = AtlasTexture.new()
@@ -68,7 +68,7 @@ func init_inventory() -> void:
 			item.texture = texture
 
 		elif item.type == \"model\":
-			item.texture = get_texture_3d(blocks[key][\"asset\"])
+			item.texture = get_texture_3d(BlockRegistry.get_first_asset_path(key))
 
 		item.category = 'block'
 		item.max_stack = 99

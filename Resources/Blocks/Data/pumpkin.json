@@ -5,5 +5,6 @@
 		"bottom": "res://Resources/Blocks/Assets/pumpkin_top.png",
 		"side": "res://Resources/Blocks/Assets/pumpkin_side.png",
 	},
-	"is_rotate": false
+	"collision": true,
+	"rotate": ""
 }

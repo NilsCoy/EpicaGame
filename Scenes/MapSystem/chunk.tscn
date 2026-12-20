@@ -119,8 +119,8 @@ func is_block(x: int, y: int, z: int) -> bool:
 
 # Удаление мешей и коллизий модельных блоков, добавленных add_model_block
 func clear_model_blocks() -> void:
-	for container: Node in [get_node_or_null(\"MeshInstance3D\"), get_node_or_null(\"StaticBody3D\")]:
-		if container == null:
+	for container: Node in [self, get_node_or_null(\"MeshInstance3D\"), get_node_or_null(\"StaticBody3D\")]:
+		if container == null or not is_instance_valid(container):
 			continue
 		for child: Node in container.get_children():
 			if \"ModelBlock\" in child.name:
@@ -142,6 +142,8 @@ func rebuild() -> void:
 
 func _rebuild() -> void:
 	var has_ModelBlock: bool = false
+	# Мировые координаты чанка — для детерминированного рандома вариантов
+	var chunk_origin: Vector3i = Vector3i(roundi(position.x), roundi(position.y), roundi(position.z))
 
 	var st: SurfaceTool = SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -153,12 +155,13 @@ func _rebuild() -> void:
 				var block_id: String = str(block_data[\"id\"])
 				if block_id != \"air\":
 					var block_rotation: Vector3 = block_data[\"rotation\"]
+					var block_world_pos: Vector3i = chunk_origin + Vector3i(x, y, z)
 					if BlockRegistry.get_type(block_id) == \"model\":
-						call_deferred(\"add_model_block\", x, y, z, block_id, block_rotation)
+						call_deferred(\"add_model_block\", x, y, z, block_id, block_rotation, block_world_pos)
 						has_ModelBlock = true
 					else:
 						# \"block\" и \"error\" рендерим как куб (error — с error-текстурой)
-						add_block_faces(st, x, y, z, block_id, block_rotation)
+						add_block_faces(st, x, y, z, block_id, block_rotation, block_world_pos)
 
 	var mesh: ArrayMesh = st.commit()
 
@@ -181,12 +184,20 @@ func update_mesh(mesh: ArrayMesh) -> void:
 	mesh_instance.mesh = mesh
 	collision_shape.shape = mesh.create_trimesh_shape()
 
-# Добавление блок-модели: меш добавляется в существующий MeshInstance3D чанка,
-# коллизия — в существующий StaticBody3D. Отдельный PhysicsBody3D на блок не создаётся.
-func add_model_block(x: int, y: int, z: int, block_id: String, block_rotation: Vector3) -> void:
-	# Безопасно достаём путь ассета
-	var asset_path: String = BlockRegistry.get_block(block_id).get(\"asset\", \"\")
-	if asset_path == \"\" or not ResourceLoader.exists(asset_path):
+# Добавление блок-модели: меш добавляется в существующий MeshInstance3D чанка.
+# Коллизии — в двух общих StaticBody3D чанка (одно тело на чанк, не на блок):
+#   ModelBlockSolid — точные trimesh по мешам, слой 1 (игрок),
+#   ModelBlockGrid  — коробка 1x1x1, слой 2 (рейкаст установки блоков).
+# \"collision\": false в JSON отключает только trimesh (слой 1); сетка блоков
+# (слой 2) создаётся всегда, чтобы по блоку можно было ставить/ломать соседние.
+func add_model_block(x: int, y: int, z: int, block_id: String, block_rotation: Vector3, world_pos: Vector3i = Vector3i.ZERO) -> void:
+	# Ассет может быть списком вариантов: выбираем детерминированно от позиции
+	var assets: Array = BlockRegistry.get_asset_paths(block_id)
+	if assets.is_empty():
+		push_warning(\"Model asset missing for block '%s' — skipping\" % block_id)
+		return
+	var asset_path: String = str(assets[BlockRegistry.get_block_variant_index(block_id, world_pos) % assets.size()])
+	if not ResourceLoader.exists(asset_path):
 		push_warning(\"Model asset missing for block '%s': '%s' — skipping\" % [block_id, asset_path])
 		return
 
@@ -201,60 +212,91 @@ func add_model_block(x: int, y: int, z: int, block_id: String, block_rotation: V
 		return
 
 	var node_name: String = \"ModelBlock_\" + str(x) + \"_\" + str(y) + \"_\" + str(z)
-	var body: StaticBody3D = get_node_or_null(\"StaticBody3D\")
 
-	instance.name = node_name
-	instance.position = Vector3(x, y, z)
-
-	if block_rotation == Vector3.RIGHT:
-		instance.rotation_degrees.y = -90
-		instance.position.x += 1
-	elif block_rotation == Vector3.LEFT:
-		instance.rotation_degrees.y = 90
-		instance.position.z += 1
-	elif block_rotation == Vector3.BACK:
-		instance.rotation_degrees.y = 180
-		instance.position.x += 1
-		instance.position.z += 1
+	# Вращаем вокруг центра клетки, а не вокруг пивота модели
+	var pivot: Node3D = Node3D.new()
+	pivot.name = node_name
+	pivot.position = Vector3(x + 0.5, y + 0.5, z + 0.5)
+	pivot.rotation_degrees = BlockRegistry.get_model_rotation_degrees(block_rotation)
+	instance.name = \"Model\"
+	instance.position = Vector3(-0.5, -0.5, -0.5)
+	pivot.add_child(instance)
 
 	# Визуал — в общий MeshInstance3D чанка
-	mesh_instance.add_child(instance)
+	mesh_instance.add_child(pivot)
 
-	# Коллизия — один бокс на блок в общем StaticBody3D чанка
+	# Сетка блоков: коробка на весь блок (слой 2 — рейкаст установки).
+	# Нужна всегда: по модельным блокам без точной коллизии тоже можно строить.
+	var grid_body: StaticBody3D = _get_model_body(\"ModelBlockGrid\", 2)
+	var collision: CollisionShape3D = CollisionShape3D.new()
+	var box: BoxShape3D = BoxShape3D.new()
+	box.size = Vector3.ONE
+	collision.name = node_name
+	collision.shape = box
+	collision.position = Vector3(x + 0.5, y + 0.5, z + 0.5)
+	grid_body.add_child(collision)
+
+	if not BlockRegistry.has_collision(block_id):
+		return
+
+	# Точная коллизия: trimesh по каждому мешу модели (слой 1 — игрок)
+	var solid_body: StaticBody3D = null
+	for node: Node in instance.find_children(\"*\", \"MeshInstance3D\", true, false):
+		var mesh_instance_3d: MeshInstance3D = node as MeshInstance3D
+		if mesh_instance_3d == null or mesh_instance_3d.mesh == null:
+			continue
+		var shape: ConcavePolygonShape3D = mesh_instance_3d.mesh.create_trimesh_shape()
+		if shape == null:
+			continue
+		if solid_body == null:
+			solid_body = _get_model_body(\"ModelBlockSolid\", 1)
+		var trimesh: CollisionShape3D = CollisionShape3D.new()
+		trimesh.shape = shape
+		solid_body.add_child(trimesh)
+		trimesh.global_transform = mesh_instance_3d.global_transform
+
+
+# Возвращает (или создаёт) общее тело модельных блоков на слое collision_layer_number.
+func _get_model_body(node_name: String, collision_layer_number: int) -> StaticBody3D:
+	var body: StaticBody3D = get_node_or_null(node_name) as StaticBody3D
 	if body != null:
-		var collision: CollisionShape3D = CollisionShape3D.new()
-		var box: BoxShape3D = BoxShape3D.new()
-		box.size = Vector3.ONE
-		collision.shape = box
-		collision.name = node_name
-		collision.position = Vector3(x + 0.5, y + 0.5, z + 0.5)
-		body.add_child(collision)
+		return body
+	body = StaticBody3D.new()
+	body.name = node_name
+	# Слой 1 — игрок, слой 2 — рейкаст установки блоков.
+	for layer: int in [1, 2]:
+		body.set_collision_layer_value(layer, layer == collision_layer_number)
+		body.set_collision_mask_value(layer, layer == collision_layer_number)
+	add_child(body)
+	return body
 
 # Добавление граней блока
-func add_block_faces(st: SurfaceTool, x: int, y: int, z: int, block_id: String, block_rotation: Vector3) -> void:
+func add_block_faces(st: SurfaceTool, x: int, y: int, z: int, block_id: String, block_rotation: Vector3, world_pos: Vector3i) -> void:
 	var pos: Vector3 = Vector3(x, y, z)
+	# Индекс варианта текстуры: детерминированно от мировой позиции блока
+	var variant: int = BlockRegistry.get_block_variant_index(block_id, world_pos)
 
 	if not is_block(x, y + 1, z):
-		add_face(st, pos, Vector3.UP, block_id, block_rotation)
+		add_face(st, pos, Vector3.UP, block_id, block_rotation, variant)
 
 	if not is_block(x, y - 1, z):
-		add_face(st, pos, Vector3.DOWN, block_id, block_rotation)
+		add_face(st, pos, Vector3.DOWN, block_id, block_rotation, variant)
 
 	if not is_block(x + 1, y, z):
-		add_face(st, pos, Vector3.RIGHT, block_id, block_rotation)
+		add_face(st, pos, Vector3.RIGHT, block_id, block_rotation, variant)
 
 	if not is_block(x - 1, y, z):
-		add_face(st, pos, Vector3.LEFT, block_id, block_rotation)
+		add_face(st, pos, Vector3.LEFT, block_id, block_rotation, variant)
 
 	if not is_block(x, y, z - 1):
-		add_face(st, pos, Vector3.FORWARD, block_id, block_rotation)
+		add_face(st, pos, Vector3.FORWARD, block_id, block_rotation, variant)
 
 	if not is_block(x, y, z + 1):
-		add_face(st, pos, Vector3.BACK, block_id, block_rotation)
+		add_face(st, pos, Vector3.BACK, block_id, block_rotation, variant)
 
 
 # Создание одной грани
-func add_face(st: SurfaceTool, pos: Vector3, normal: Vector3, block_id: String, block_rotation: Vector3) -> void:
+func add_face(st: SurfaceTool, pos: Vector3, normal: Vector3, block_id: String, block_rotation: Vector3, variant: int = 0) -> void:
 
 	var v: Array = []
 	var uv_rotation_steps: int = 0  # 0,1,2,3 = 0°,90°,180°,270°
@@ -270,7 +312,7 @@ func add_face(st: SurfaceTool, pos: Vector3, normal: Vector3, block_id: String, 
 				pos + Vector3(1,1,1),
 				pos + Vector3(0,1,1)
 			]
-			atlas_pos = BlockRegistry.get_uv(block_id, \"top\")
+			atlas_pos = BlockRegistry.get_uv(block_id, \"top\", variant)
 
 		Vector3.DOWN:
 			v = [
@@ -279,7 +321,7 @@ func add_face(st: SurfaceTool, pos: Vector3, normal: Vector3, block_id: String, 
 				pos + Vector3(1,0,1),
 				pos + Vector3(1,0,0)
 			]
-			atlas_pos = BlockRegistry.get_uv(block_id, \"bottom\")
+			atlas_pos = BlockRegistry.get_uv(block_id, \"bottom\", variant)
 
 		Vector3.RIGHT:
 			v = [
@@ -288,7 +330,7 @@ func add_face(st: SurfaceTool, pos: Vector3, normal: Vector3, block_id: String, 
 				pos + Vector3(1,1,1),
 				pos + Vector3(1,1,0)
 			]
-			atlas_pos = BlockRegistry.get_uv(block_id, \"side\")
+			atlas_pos = BlockRegistry.get_uv(block_id, \"side\", variant)
 			uv_rotation_steps = 2
 
 		Vector3.LEFT:
@@ -298,7 +340,7 @@ func add_face(st: SurfaceTool, pos: Vector3, normal: Vector3, block_id: String, 
 				pos + Vector3(0,1,1),
 				pos + Vector3(0,0,1)
 			]
-			atlas_pos = BlockRegistry.get_uv(block_id, \"side\")
+			atlas_pos = BlockRegistry.get_uv(block_id, \"side\", variant)
 			uv_rotation_steps = 1
 
 		Vector3.FORWARD:
@@ -308,7 +350,7 @@ func add_face(st: SurfaceTool, pos: Vector3, normal: Vector3, block_id: String, 
 				pos + Vector3(1,1,0),
 				pos + Vector3(0,1,0)
 			]
-			atlas_pos = BlockRegistry.get_uv(block_id, \"side\")
+			atlas_pos = BlockRegistry.get_uv(block_id, \"side\", variant)
 			uv_rotation_steps = 2
 
 		Vector3.BACK:
@@ -318,19 +360,20 @@ func add_face(st: SurfaceTool, pos: Vector3, normal: Vector3, block_id: String, 
 				pos + Vector3(1,1,1),
 				pos + Vector3(1,0,1)
 			]
-			atlas_pos = BlockRegistry.get_uv(block_id, \"side\")
+			atlas_pos = BlockRegistry.get_uv(block_id, \"side\", variant)
 			uv_rotation_steps = 1
 
-	if BlockRegistry.get_block(block_id).get(\"is_rotate\", false) == true:
-		if normal == block_rotation:
-			atlas_pos = BlockRegistry.get_uv(block_id, \"top\")
+	var rotation_axis: Vector3 = BlockRegistry.get_texture_axis(block_rotation)
+	if BlockRegistry.is_axis_rotated(block_id):
+		if normal == rotation_axis:
+			atlas_pos = BlockRegistry.get_uv(block_id, \"top\", variant)
 
-		elif normal == -block_rotation:
-			atlas_pos = BlockRegistry.get_uv(block_id, \"bottom\")
+		elif normal == -rotation_axis:
+			atlas_pos = BlockRegistry.get_uv(block_id, \"bottom\", variant)
 
 		else:
-			atlas_pos = BlockRegistry.get_uv(block_id, \"side\")
-			match block_rotation:
+			atlas_pos = BlockRegistry.get_uv(block_id, \"side\", variant)
+			match rotation_axis:
 				Vector3.RIGHT:
 					if normal == Vector3.FORWARD: uv_rotation_steps = 1
 					elif normal == Vector3.BACK: uv_rotation_steps = 2
@@ -354,8 +397,6 @@ func add_face(st: SurfaceTool, pos: Vector3, normal: Vector3, block_id: String, 
 					elif normal == Vector3.LEFT: uv_rotation_steps = 2
 					elif normal == Vector3.DOWN: uv_rotation_steps = 1
 					elif normal == Vector3.UP: uv_rotation_steps = 2
-	else:
-		block_rotation = Vector3.UP
 
 	var TILE_SIZE: float = BlockRegistry.TILE_SIZE
 
@@ -401,14 +442,13 @@ func add_face(st: SurfaceTool, pos: Vector3, normal: Vector3, block_id: String, 
 
 
 ## Установка блока
+## look_direction — направление взгляда камеры (используется режимами rotate из JSON).
 @rpc(\"any_peer\", \"reliable\")
-func place_block(hit_position: Vector3, normal: Vector3, block_id: String = \"grass_block\", player_rotation: Vector3 = Vector3.ZERO) -> void:
+func place_block(hit_position: Vector3, normal: Vector3, block_id: String = \"grass_block\", look_direction: Vector3 = Vector3.ZERO) -> void:
 	# Неизвестный блок заменяем на error_block
 	if not BlockRegistry.has_block(block_id):
 		push_warning(\"Attempt to place unknown block '%s' — using error_block\" % block_id)
 		block_id = \"error_block\"
-
-	var is_model: bool = BlockRegistry.get_type(block_id) == \"model\"
 
 	var local_pos: Vector3 = to_local(hit_position + normal * 0.5)
 
@@ -420,9 +460,10 @@ func place_block(hit_position: Vector3, normal: Vector3, block_id: String = \"gr
 	if x >= 0 and y >= 0 and z >= 0 and \\
 		x < CHUNK_SIZE and y < CHUNK_SIZE and z < CHUNK_SIZE:
 
+		var world_block: Vector3i = Vector3i(roundi(position.x), roundi(position.y), roundi(position.z)) + Vector3i(x, y, z)
 		blocks[x][y][z] = {
 			\"id\": block_id,
-			\"rotation\": player_rotation if is_model else normal
+			\"rotation\": BlockRegistry.get_place_rotation(block_id, look_direction, normal, world_block)
 		}
 		if not(multiplayer.is_server()):
 			rebuild()
@@ -450,9 +491,10 @@ func place_block(hit_position: Vector3, normal: Vector3, block_id: String = \"gr
 		if chunk.blocks.is_empty():
 			chunk.generate_blocks()
 
+		var neighbor_world_block: Vector3i = Vector3i(roundi(neighbor_chunk_pos.x), roundi(neighbor_chunk_pos.y), roundi(neighbor_chunk_pos.z)) + Vector3i(nx, ny, nz)
 		chunk.blocks[nx][ny][nz] = {
 			\"id\": block_id,
-			\"rotation\": player_rotation if is_model else normal
+			\"rotation\": BlockRegistry.get_place_rotation(block_id, look_direction, normal, neighbor_world_block)
 		}
 
 		if not(multiplayer.is_server()):
